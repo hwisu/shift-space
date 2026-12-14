@@ -47,11 +47,46 @@ ARTICLE = re.compile(
     r"\b(?:[aA] (?:algorithm|integer|important|instance|object|expression|array|example|error|"
     r"operation|element|event|address|application|argument|alternative|input|output|edge|"
     r"equation|interesting|article|apple|orange|unusual|hour|honest|empty|open|option|interface|"
-    r"image|idea|exception|answer|email|undefined|attribute|identifier|engine)|"
+    r"image|idea|exception|answer|email|undefined|attribute|identifier|engine|"
+    r"engineer|artist|elephant|editor|electrician|officer|epiphany|interactive|excellent|"
+    r"unhurried|unexpected|independent|alarming|ideal|instruction|expected|exact|angle|"
+    r"API|HTML|MRI|MBA|XML|FBI|SDK|FSM|RBM)|"
     r"[aA]n (?:variable|function|node|table|pointer|computer|processor|program|problem|class|"
     r"system|method|different|large|small|single|simple|message|pair|tree|file|model|binary|"
-    r"number|unique|user|unit|useful|university|one|European))\b"
+    r"number|unique|user|unit|useful|university|one|European|union|uniform|universal|"
+    r"USB|CPU|GPU|UFO|PDF))\b"
 )
+# In extracted diagrams a and b can be paired labels. Match the same noun
+# on both labels and require address-like numbers, not merely a nearby b.
+ADDRESS_LABEL = re.compile(r"\d+ +$")
+SYMBOL = re.compile(r"\((?:cons|list|append|vector) *['’]$|\(['’]$")
+SENTENCE_START = re.compile(r"""(?:\A|[.!?](?=[ \t])|\n)[ \t‘“"']*$""")
+BAD_EXAMPLE = re.compile(r"[.!?]?[’”'\"]?(?:은|는|이|가)? *(?:올바른 문법이 아니|틀린 문장|잘못된 표현)")
+
+
+def article_context(text, match, article, word):
+    """Distinguish an article from a symbol, diagram label or grammar example."""
+    left = text[max(0, match.start() - 48) : match.start()]
+    right = text[match.end() : match.end() + 64]
+    if right.startswith((" Monad ", " where")) or BAD_EXAMPLE.match(right):
+        return False
+    if article == "A" and not SENTENCE_START.search(text, max(0, match.start() - 48), match.start()):
+        return False
+    if article == "A" and re.search(r"\bB " + word + r"\b", right):
+        return False
+    # A lost initial letter can also turn "a tangle of ..." into "a angle of ...".
+    if word == "angle" and re.match(r" of (?![0-9])", right):
+        return False
+    if article == "a":
+        if SYMBOL.search(left):
+            return False
+        if word == "instruction" and re.search(r"\b(?:the|1) $", left):
+            return False
+        if ADDRESS_LABEL.search(left) and re.match(r"(?: +\d+){1,4} +b +" + word + r"\b", right):
+            return False
+    return True
+
+
 DEMO = re.compile(
     r"\b(?:regex|regexp|repeated words?|duplicate words?|the the springtime|of of text|"
     r"are are repeated|literal string)\b|중복(?:된)? 단어|반복되는 단어",
@@ -463,11 +498,7 @@ class EnglishChecker:
                 )
         for m in ARTICLE.finditer(visible):
             article, word = m[0].split()
-            if (
-                article == "A"
-                or word.lower() in self.ignore
-                or visible[m.end() :].startswith((" Monad ", " where"))
-            ):
+            if word.lower() in self.ignore or not article_context(visible, m, article, word):
                 continue
             fixed = article[0] + ("n" if len(article) == 1 else "")
             hits.append(

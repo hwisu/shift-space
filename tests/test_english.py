@@ -50,6 +50,40 @@ class ProseTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.contrast(bad, good)
 
+    def test_article_sound_and_sentence_start(self):
+        for old, new in [
+            ("A error appeared. A engineer replied.", "An error appeared. An engineer replied."),
+            ("a excellent editor and a artist", "an excellent editor and an artist"),
+            ("실습에서 a interactive tool을 쓴다.", "실습에서 an interactive tool을 쓴다."),
+            ("A USB port and a API key.", "A USB port and an API key."),
+            ("Open an PDF with a HTML link.", "Open a PDF with an HTML link."),
+            ("I said 'a empty string'.", "I said 'an empty string'."),
+            ("Use a angle of 30 degrees.", "Use an angle of 30 degrees."),
+            ("We need a instruction set.", "We need an instruction set."),
+            ("Give 12 a object.", "Give 12 an object."),
+        ]:
+            with self.subTest(old=old):
+                self.contrast(old, new)
+        self.assertEqual(EnglishChecker(ignore=["API"]).find("a API call"), [])
+
+    def test_article_symbols_labels_and_grammar_examples(self):
+        for text in (
+            "the A input and the B input",
+            "A input and B input",
+            "a angle of cables",
+            "The 1 a instruction",
+            "See the a instruction",
+            "(cons 'a empty)와 (list 'a empty)",
+            "(cons'a empty)",
+            "RAM 1024 a object 1025 2048 b object 2049",
+            "Is it a elephant?는 올바른 문법이 아니다.",
+            "Use a SQL database or an SQL database.",
+            "A unique name for an unusual user.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+        self.contrast("(cons 'a empty) holds a empty list.", "(cons 'a empty) holds an empty list.")
+
     def test_context_and_word_breaks(self):
         for old, new in (
             ("The the apple is a unusual color.", "The apple is an unusual color."),
