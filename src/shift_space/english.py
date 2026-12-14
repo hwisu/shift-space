@@ -236,6 +236,32 @@ HYPHEN_PREFIXES = _words(
 
 
 HYPHEN = re.compile(r"(?<![\w'-])([A-Za-z]{2,24})-[ ¶]([a-z]{2,24})(?![\w'-])")
+LABEL = r"(?P<label>[A-Z]{2,32}(?:-[A-Z]{2,32})*(?: [A-Z]{2,32}){0,4})"
+MARGIN_LABEL = re.compile(r"(?<=[a-z] )" + LABEL + r"(?= [A-Z]?[a-z])")
+SPLIT_LABEL = re.compile(r"\b([A-Za-z]{2,24})- " + LABEL + r" ([a-z]{2,24})\b")
+CONTROL = re.compile(
+    r"\b(?:press|hit|click|type|use|select|choose|enter|hold|tap|key|button|command|"
+    r"set|named|called|labelled|labeled|write|spell|keyword|run) $",
+    re.IGNORECASE,
+)
+
+
+def _echoed_label(text, match):
+    """Look for an ordinary lowercase occurrence nearby, within this paragraph."""
+    label = match["label"].lower()
+    left = text[max(0, match.start() - 180) : match.start()].rsplit("\n", 1)[-1]
+    right = text[match.end() : match.end() + 180].split("\n", 1)[0]
+    if len(label) < 5 or CONTROL.search(left) or right.startswith((" button", " key", " command")):
+        return False
+    return any(
+        label in side and re.search(r"\b" + re.escape(label) + r"s?\b", side) for side in (left, right)
+    )
+
+
+def _visible(text):
+    for pattern in (PROTECTED, EXAMPLE):
+        text = pattern.sub(lambda m: "\ufffc" * len(m[0]), text)
+    return text
 
 
 def english_join(left, right, dictionary, vocabulary):
@@ -259,12 +285,22 @@ class Vocabulary(Counter):
     def __init__(self):
         super().__init__()
         self.hyphens = Counter()
+        self.margin_phrases = set()
 
     def add_text(self, text):
         """Index a paragraph without crossing its boundary."""
         self.update(m[0].lower() for m in EN_WORD.finditer(text))
         if "-" in text:
             self.hyphens.update(w.lower() for w in re.findall(r"\b[a-zA-Z]+-[a-zA-Z]+\b", text))
+        # Several distinct multiword echoes are better evidence of page layout
+        # than repeated occurrences of one acronym or a command name.
+        if len(self.margin_phrases) < 3 and MARGIN_LABEL.search(text):
+            visible = _visible(text)
+            for m in MARGIN_LABEL.finditer(visible):
+                if " " in m["label"] and _echoed_label(visible, m):
+                    self.margin_phrases.add(m["label"])
+                    if len(self.margin_phrases) == 3:
+                        break
 
 
 LINK = frozenset(
@@ -539,10 +575,30 @@ class EnglishChecker:
 
     def find(self, text, *, vocabulary=None):
         """Return suggestions at one-based character offsets into the input."""
-        visible = text
-        for pattern in (PROTECTED, EXAMPLE):
-            visible = pattern.sub(lambda m: "\ufffc" * len(m[0]), visible)
+        visible = _visible(text)
         hits = []
+        # Layout can only be confirmed against the page. Never propose deleting a label.
+        for pattern in (SPLIT_LABEL, MARGIN_LABEL):
+            if pattern is MARGIN_LABEL and not (
+                isinstance(vocabulary, Vocabulary) and len(vocabulary.margin_phrases) >= 3
+            ):
+                continue
+            for m in pattern.finditer(visible):
+                if pattern is SPLIT_LABEL:
+                    if not english_join(m[1], m[3], self.en, vocabulary):
+                        continue
+                elif not _echoed_label(visible, m):
+                    continue
+                start, end = m.span("label")
+                hit = _finding(
+                    text,
+                    start,
+                    end,
+                    m["label"],
+                    "en.margin",
+                    "Check whether a margin label interrupted the text.",
+                )
+                hits.append(dict(hit, review_only=True))
         for m in re.finditer(
             r"\ba edge(?= against (?:death|inflation|risk|loss|uncertainty)\b)",
             visible,

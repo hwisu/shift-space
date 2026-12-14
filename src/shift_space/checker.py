@@ -9,6 +9,7 @@ from .korean import Vocabulary as KoreanVocabulary
 from .mixed import MixedChecker
 
 MESSAGES = {
+    "en.margin": "원본 지면의 여백 용어가 본문에 섞였는지 확인하세요.",
     "en.continuation": "앞뒤 문단이 같은 영어 문장인지 확인하세요.",
     "en.boundary": "줄 끝 하이픈과 다음 문단을 확인하세요.",
     "en.collocation": "관사 다음 단어의 첫 글자가 누락되었는지 확인하세요.",

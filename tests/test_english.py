@@ -24,6 +24,47 @@ class ProseTests(unittest.TestCase):
         self.assertEqual(old, new)
         self.assertEqual(self.check.find(new), [])
 
+    def test_margin_interrupted_word_requires_evidence_and_no_deletion(self):
+        sample = "한영 문서에서 com- ALGORITHM putation and data."
+        (hit,) = [h for h in self.check.find(sample) if h["rule"] == "en.margin"]
+        self.assertEqual(hit["offset"], sample.index("ALGORITHM") + 1)
+        self.assertTrue(hit["review_only"])
+        self.assertEqual(hit["before"], "ALGORITHM")
+        self.assertEqual(hit["before"], hit["after"])
+        for text in ("com- ALGORITHM xyz", "com-\nALGORITHM putation", "`com- ALGORITHM putation`"):
+            self.assertFalse(any(h["rule"] == "en.margin" for h in self.check.find(text)))
+
+    def test_margin_echo_needs_independent_phrases_in_same_document(self):
+        lines = [
+            "We need GRAPH THEORY to discuss graph theory.",
+            "The two ZERO-SUM GAME players compete in a zero-sum game.",
+            "We draw DATA FLOW diagrams to describe data flow.",
+        ]
+        sample = "Von MAXIMIN Neumann described the maximin method."
+
+        def labels(text, profile):
+            return [
+                h["before"]
+                for h in self.check.find(text, vocabulary=profile)
+                if h["rule"] == "en.margin"
+            ]
+
+        vocab = self.check.document_vocabulary(lines)
+        self.assertEqual(labels(sample, vocab), ["MAXIMIN"])
+        self.assertEqual(labels(lines[1], vocab), ["ZERO-SUM GAME"])
+        for blocks in (lines[:2] * 5, [f"`{s}`" for s in lines], [sample] * 10):
+            self.assertEqual(labels(sample, self.check.document_vocabulary(blocks)), [])
+        for text in (
+            "Press ENTER to enter your name.",
+            "The ALPHA code is part of the alphabet.",
+            "See NOTEBOOK for details.\nThis is a notebook.",
+            "This is a heading. GRAPH THEORY Basic graph theory.",
+            "We use an API to build an api client.",
+        ):
+            self.assertEqual(labels(text, vocab), [])
+        other = EnglishChecker(ignore=["maximin"])
+        self.assertFalse(any(h["rule"] == "en.margin" for h in other.find(sample, vocabulary=vocab)))
+
     def test_context_before_dictionary_substitution(self):
         self.contrast("The rule isconsistent with the rest.", "The rule is consistent with the rest.")
         self.contrast("It ispossible.", "It is possible.")
