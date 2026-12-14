@@ -255,3 +255,111 @@ def independent_in_context(before, left, token, right):
     ):
         return bool(re.match(r" +(?:있|계|기다|바라|지켜|말하|손을)", right))
     return False
+
+
+# Only used between consecutive prose paragraphs. A short line like a title
+# or a single label gives much less evidence than a running sentence.
+BOUNDARY_PARTICLE = re.compile(
+    r"이|가|을|를|은|는|과|와|의|에|에서(?:도|는)?|에게(?:도|는)?|으로(?:도|는)?|로(?:도|는)?"
+)
+DEMONSTRATIVE = re.compile(
+    r"이 (?:[0-9A-Za-z]|[가-힣]+(?:은|는|가|이|도|의|들|과|와|에|로|에서|까지)(?![가-힣])|"
+    r"책|글|말|장[ 에을의]|사람|경우|문제|방법|결과|과정|부분|문장|프로그램|예제|코드|함수|파일|시스템|변수|작업|그림|표[ 를의에]|두 |세 |한 )"
+)
+POSSIBILITY = re.compile(
+    r"(?:있|없)(?:다|고|는|는지|는지를|다는|도록|음을|게|지만|습니다|었다|거나|거든요|을까|을까요|을|으므로|겠지만|어요|기|어야|어도|으면|어서|다고)"
+)
+
+
+def prose_boundary(left, right, x, y, vocab, *, known_noun=False):
+    """Return the expected surface form at a likely wrap in running text."""
+    if (
+        len(left) < 12
+        or len(left) <= len(x) + 3
+        or not re.search("[가-힣] ", left)
+        or not left.endswith(" " + x)
+        or left.endswith("예를 들어")
+    ):
+        return None
+    tail = right[len(y) :]
+    if not tail or tail[0] not in " .?!,…”’":
+        return None
+    if (
+        x == "수"
+        and re.search("[가-힣] 수$", left)
+        and POSSIBILITY.fullmatch(y)
+        or jongseong(x[-1]) == "ㄹ"
+        and re.match(r"(?:수(?:도|가)? (?:있|없)|때(?: |,))", right)
+        or (x, y) in {("좀", "더"), ("둘", "다")}
+        and tail.startswith(" ")
+        and len(right) >= 12
+    ):
+        return x + " " + y
+    word = x + y
+    if (
+        y == "다"
+        and tail.startswith((".", "!", "?", "…"))
+        and x[-1] in "한간진낸온는된인하이였않없맞겼랐웠"
+    ):
+        return word
+    if x.endswith("는") and y == "가" and tail.startswith(("?", ".")):
+        return word
+    if x == "위" and y in {"해", "한", "하여", "해서"} and re.search("[을를] 위$", left):
+        return word
+    if y in {"게", "게도", "게는"} and x in {
+        "아이에",
+        "사람에",
+        "나에",
+        "너에",
+        "그에",
+        "우리에",
+        "자신에",
+        "모두에",
+    }:
+        return word
+    if len(tail) < 3 or not re.match(" [가-힣]", tail):
+        return None
+    if y == "도" and x == "수" and tail.startswith((" 있", " 없")):
+        return word
+    if x in {"같", "없", "많"} and y == "이":
+        return word
+    if not BOUNDARY_PARTICLE.fullmatch(y) or not compatible(x, y):
+        return None
+    if (
+        y == "이"
+        and DEMONSTRATIVE.match(right)
+        and not re.match("이 (?:많이 |같이 |잘 |[가-힣]+(?:지는|되는|다는|있어|하는|되는지) )", right)
+    ):
+        return None
+    if y == "가" and re.match(
+        "가 (?:나 |다 |보[자고니아]|보세요|서[라자]|있[어다]|버리|버린|버렸|주[라었]|봐|본 |야 )", right
+    ):
+        return None
+    if y == "와" and re.match("와 (?:보|서|있|주|봐|본|달|야)", right):
+        return None
+    if x in {"더", "못", "잘", "또", "늘", "다", "할", "될", "큰", "한", "각", "이런", "그런"}:
+        return None
+    if x[-1] in "을를은는의와과" or x.endswith(
+        ("하고", "하고도", "하며", "지만", "하는", "한다", "합니다")
+    ):
+        return None
+    if known_noun or x in {"것", "때", "그", "이", "제", "무엇"} or x.endswith("들"):
+        return word
+    if (
+        vocab
+        and not vocab.pairs[x, y]
+        and (
+            vocab.ko[word]
+            or len(vocab.inflections.get(x, ())) >= 2
+            or len(x) >= 2
+            and y in {"가", "이"}
+            and re.match(
+                " (?:있|없|좋|나쁘|늘|줄|발생|필요|중요|많|된다|되면|아니|높|낮|되었|생기|일어나|어렵)",
+                tail,
+            )
+            or len(x) >= 2
+            and y in {"을", "를", "에", "의", "으로", "에서", "는", "은"}
+        )
+    ):
+        return word
+    return None

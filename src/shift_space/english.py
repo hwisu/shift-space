@@ -162,6 +162,8 @@ AFTER_ARTICLE = frozenset(
 )
 PROSE_END = re.compile(r"(?:[a-z]+ ){2,}[a-z]+$")
 PROSE_START = re.compile(r"^[a-z]+ [a-z]+ [a-z]+")
+FLOW_END = re.compile(r"(?:[a-z]+ ){3,}[a-z]+$")
+FLOW_START = re.compile(r"^[a-z]+(?:[-,]? [a-z]+){2,}")
 
 
 class EnglishChecker:
@@ -345,15 +347,23 @@ class EnglishChecker:
             return []
         if (
             not interrupted
-            and (a in LINK or b in LINK)
             and a in self.en
             and b in self.en
             and a != b
             and not (a in {"the", "a", "an"} and b in AFTER_ARTICLE)
             and len(left) >= 32
-            and len(right) >= 24
-            and PROSE_END.search(left[-80:])
-            and PROSE_START.match(right)
+            and (
+                (a in LINK or b in LINK)
+                and len(right) >= 24
+                and PROSE_END.search(left[-80:])
+                and PROSE_START.match(right)
+                or len(right) >= 18
+                and (len(a) > 1 or a == "a")
+                and (len(b) > 1 or b == "a")
+                and FLOW_END.search(left[-80:])
+                and FLOW_START.match(right)
+                and re.search(r"[a-z][.!?](?: |$)", right[:300])
+            )
             and a not in self.ignore
             and b not in self.ignore
             and joined not in self.ignore
@@ -368,10 +378,13 @@ class EnglishChecker:
                     "Check whether this sentence continues across a paragraph break.",
                 )
             ]
-        if a.endswith("-") and (m := HYPHEN.search(joined)):
+        # A double dash in typeset prose may precede the split word. Keep
+        # ordinary hyphenated compounds and command-line options protected.
+        start = a.rfind("--") + 2 if re.search(r"[a-zA-Z]--[a-zA-Z]+-$", a) else 0
+        if a.endswith("-") and (m := HYPHEN.search(joined[start:])):
             after = english_join(m[1], m[2], self.en, vocabulary)
             if after and after.lower() not in self.ignore and m[0].lower() not in self.ignore:
-                base = len(left) - len(a)
+                base = len(left) - len(a) + start
                 return [
                     _finding(
                         left + "¶" + right,

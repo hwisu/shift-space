@@ -14,6 +14,7 @@ from .korean_spacing import (
     independent_in_context,
     next_word_stronger,
     predicate_gap,
+    prose_boundary,
 )
 
 KO_TOKEN = re.compile("[가-힣]+")
@@ -240,6 +241,8 @@ def korean_join(x, y, vocab, *, at_break=False):
         return x + pair[0 if (ord(x[-1]) - ord("가")) % 28 else 1]
     if z.endswith("를") and NOUN.fullmatch(z[:-1]) and (ord(z[-2]) - ord("가")) % 28:
         return z[:-1] + "을"
+    if x.endswith(("모습", "연습", "학습", "수습", "실습", "관습")) and y.startswith("니"):
+        return None
     if x.endswith(("습", "합", "입", "됩")) and y in {
         "니다",
         "니다만",
@@ -721,25 +724,11 @@ class KoreanChecker:
                 and not right.startswith(("이 ", "가 ", "와 "))
             )
             after = korean_join(x[0], y[0], vocabulary, at_break=continuation)
-            if (
-                not interrupted
-                and not after
-                and continuation
-                and len(left) >= 14
-                and len(right) >= 12
-                and (
-                    x[0] == "수"
-                    and re.search("[가-힣] 수$", left)
-                    and re.fullmatch("(?:있|없)(?:다|고|는|는지|다는|도록|음을|게|지만|습니다)", y[0])
-                    or matchum.jongseong(x[0][-1]) == "ㄹ"
-                    and y[0] in ("수", "수도", "때")
-                    and re.match(r"(?:수도? (?:있|없)|때 )", right)
+            if not after and not interrupted:
+                after = prose_boundary(
+                    left, right, x[0], y[0], vocabulary, known_noun=bool(BARE_NOUN.fullmatch(x[0]))
                 )
-            ):
-                after = x[0] + " " + y[0]
-                rule = "ko.continuation"
-            else:
-                rule = "ko.boundary"
+            rule = "ko.continuation" if after and " " in after else "ko.boundary"
             if after and after not in self.ignore and x[0] + "¶" + y[0] not in self.ignore:
                 return [
                     _finding(

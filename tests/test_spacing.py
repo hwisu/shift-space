@@ -184,6 +184,70 @@ class SpacingTests(unittest.TestCase):
         self.assertFalse(self.checker.find_boundary("할 수", "있다"))
         self.assertFalse(self.checker.find_boundary("The end.", "another line starts here."))
 
+    def test_sentence_context_at_wrap(self):
+        for left, right, old, new in (
+            ("오늘 배포한 API에서 프로그램", "이 멈추면 다시 시작하세요.", "프로그램¶이", "프로그램이"),
+            ("여러 문서를 한 번에 저장할 수", "있을까요?", "수¶있을까요", "수 있을까요"),
+            ("오류를 재현할 수 없을", "때, 로그부터 확인한다.", "없을¶때", "없을 때"),
+            ("사촌은 다음 주에 제주로 이사한", "다. 오늘 짐을 쌌다.", "이사한¶다", "이사한다"),
+            ("나중에 읽는 사람들을 위", "해 예를 추가했다.", "위¶해", "위해"),
+            ("내용이 모두 담긴 것이 좋은 것", "이 아닐 수도 있다.", "것¶이", "것이"),
+        ):
+            with self.subTest(left=left):
+                (hit,) = self.checker.find_boundary(left, right)
+                self.assertEqual(
+                    (hit["before"], hit["after"], hit["offset"]),
+                    (old, new, left.rindex(old.split("¶")[0]) + 1),
+                )
+                self.assertFalse(self.checker.find_boundary(left, right, interrupted=True))
+
+    def test_particle_profile_at_wrap(self):
+        vocab = self.checker.document_vocabulary(["발전소를 방문했다. 발전소의 모습이다."])
+        left = "내년에는 동쪽에 새 발전소"
+        (hit,) = self.checker.find_boundary(left, "가 들어선다.", vocabulary=vocab)
+        self.assertEqual(hit["after"], "발전소가")
+        self.assertFalse(
+            self.checker.find_boundary(left, "가 들어선다.", vocabulary=vocab, interrupted=True)
+        )
+        self.assertFalse(self.checker.find_boundary(left, "이 들어선다.", vocabulary=vocab))
+        self.assertFalse(
+            Checker(ignore=["발전소가"]).find_boundary(left, "가 들어선다.", vocabulary=vocab)
+        )
+
+    def test_new_paragraph_or_intervening_caption(self):
+        for left, right in (
+            ("먼저 확인할 수 있는 것", "이 책에서 가장 중요한 부분이다."),
+            ("오늘 강의에서 살펴본 프로그램", "이 과정을 다시 확인한다."),
+            ("사진 속에서 아이들이 웃는 모습", "니다. 이제 두 번째 사진을 봅시다."),
+            ("검토한 내용은 다음과 같다. 예를 들어", "는 식의 양변을 더한 값이다."),
+            ("이번에 소개할 프로그램", "이 API를 사용하면 된다."),
+            ("파일", "이 없다."),
+            ("이번 회차의 실습이 모두 끝날", "수학 문제를 푼다."),
+            ("Please look at the output of our program", "Figure three shows the final result."),
+            ("We finally managed to display the full", "screen when the user clicks"),
+        ):
+            with self.subTest(left=left, right=right):
+                self.assertFalse(
+                    self.checker.find_boundary(
+                        left, right, vocabulary=self.checker.document_vocabulary([left, right])
+                    )
+                )
+
+    def test_english_prose_without_link_word(self):
+        left = "We finally managed to display the full"
+        right = "screen when the user clicks."
+        (hit,) = self.checker.find_boundary(left, right)
+        self.assertEqual((hit["before"], hit["after"]), ("full¶screen", "full screen"))
+        self.assertFalse(self.checker.find_boundary(left, right, interrupted=True))
+        left = "아래와 같이 insert--learn-"
+        (hit,) = self.checker.find_boundary(left, "ing begins.")
+        self.assertEqual(
+            (hit["before"], hit["after"], hit["offset"]),
+            ("learn-¶ing", "learning", left.index("learn") + 1),
+        )
+        for text in ("--learn-", "long-learn-", "https://docs.test/insert--learn-"):
+            self.assertFalse(self.checker.find_boundary(text, "ing begins."))
+
 
 if __name__ == "__main__":
     unittest.main()
