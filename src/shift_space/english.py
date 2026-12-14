@@ -92,6 +92,42 @@ DEMO = re.compile(
     r"are are repeated|literal string)\b|중복(?:된)? 단어|반복되는 단어",
     re.IGNORECASE,
 )
+
+
+def _repeat_context(text, match):
+    """Distinguish quoted examples, lists of values and damaged layout from plain typos."""
+    left = text[max(0, match.start() - 48) : match.start()]
+    right = text[match.end() : match.end() + 48]
+    if left.endswith(("'", '"', "‘", "“")) and re.match(
+        r"""['"’”][^.!?\n]{0,40}(?:중복|반복)(?:되는|된)? 단어""", right
+    ):
+        return "example"
+    if re.search(
+        r"""\b(?:(?:actually|literally) saying|means|literally|translates to)[, :]+['"‘“]$""",
+        left,
+        re.IGNORECASE,
+    ) and re.match(r"""(?: [\w-]+){0,3}[,.]?['"’”]""", right):
+        return "example"
+    word = match[1].lower()
+    if re.match(r", *" + word + r"\b", right, re.IGNORECASE) and re.search(
+        r"\b(?:stack|registers?|operands?)\b|스택|레지스터|피연산자", left, re.IGNORECASE
+    ):
+        return "example"
+    if (
+        right.startswith(("-", "‐"))
+        or left.endswith("[")
+        and "]" in right
+        or re.search(r"\bfrom +$", left, re.IGNORECASE)
+        and word == "to"
+        or word in {"of", "in"}
+        and re.match(r" +(?:is|was|were|with)\b", right, re.IGNORECASE)
+        or re.search(r"\b[A-Z]{2,} +$", left)
+        and match[1].isupper()
+    ):
+        return "review"
+    return "edit"
+
+
 TECHNICAL = frozenset(
     {
         "inode",
@@ -530,16 +566,20 @@ class EnglishChecker:
                 and not m[0].isupper()
                 and m[0].split()[1].islower()
             ):
-                hits.append(
-                    _finding(
-                        text,
-                        m.start(),
-                        m.end(),
-                        m[1],
-                        "en.repeat",
-                        "Check for a repeated word or interleaved columns.",
-                    )
+                kind = _repeat_context(visible, m)
+                if kind == "example":
+                    continue
+                hit = _finding(
+                    text,
+                    m.start(),
+                    m.end(),
+                    m[0] if kind == "review" else m[1],
+                    "en.repeat",
+                    "Check for a repeated word or interleaved columns.",
                 )
+                if kind == "review":
+                    hit["review_only"] = True
+                hits.append(hit)
         for m in ARTICLE.finditer(visible):
             article, word = m[0].split()
             if word.lower() in self.ignore or not article_context(visible, m, article, word):
@@ -674,7 +714,7 @@ class EnglishChecker:
         for hit in ordered:
             if (
                 hit["offset"] >= end
-                and hit["before"] != hit["after"]
+                and (hit.get("review_only") or hit["before"] != hit["after"])
                 and hit["before"].casefold() not in self.ignore
             ):
                 non_overlapping.append(hit)

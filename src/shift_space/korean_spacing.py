@@ -75,6 +75,84 @@ def compatible(stem, suffix):
     return suffix not in ("를는가와" if final else "을은이과")
 
 
+# These long particles and combinations of particles are rarely independent
+# words. Do not generalize the rule to bare 이, 가, 와 or an arbitrary 로.
+BOUND_TAIL = re.compile(r"에서(?:는|도|만|의)?|에는|으로(?:도|는|만|부터|써|서)?|이(?:라고|라는|라면)")
+TOPIC_BASE = re.compile(r".+(?:에서|에게|으로|까지|부터|려|되|겠지|었다|했다|았다)")
+CONNECTIVES = frozenset(
+    [
+        "그러나",
+        "따라서",
+        "그리고",
+        "또는",
+        "아니라",
+        "반면",
+        "만일",
+        "만약",
+        "이번",
+        "왜냐하면",
+        "오직",
+        "더욱",
+        "직접",
+        "경우에",
+        "조금",
+        "대해",
+        "없이",
+        "앞에",
+        "예로",
+        "때문에",
+        "들어",
+        "이런",
+        "그런",
+        "저런",
+        "모든",
+        "다른",
+        "해당",
+        "어떤",
+        "각각",
+        "물론",
+        "관련",
+        "각종",
+    ]
+)
+
+
+def detached_ending(left, right, following):
+    """Use complete, unambiguous endings even when a noun occurs only once."""
+    if not 2 <= len(left) <= 20:
+        return False
+    if right == "는":
+        return bool(TOPIC_BASE.fullmatch(left))
+    if right == "만" and left.endswith("겠지"):
+        return True
+    if right not in {"을", "를", "과", "은"} and not BOUND_TAIL.fullmatch(right):
+        return False
+    if left in CONNECTIVES or left[-1] in "을를은는의고며던할게야한여와해려":
+        return False
+    # A missing variable after a connective can leave an isolated particle.
+    if left.endswith(("에서", "으로", "하면", "다면", "되면", "이면", "거나", "이나", "아서", "어서")):
+        return False
+    if right in {"을", "를", "과", "은"} and left.endswith(("하다", "이다", "하", "르", "해진", "어진")):
+        return False
+    if right == "과" and not following.strip():
+        return False
+    if right == "은" and (
+        left.endswith(("쓰인", "만든"))
+        or re.match(r" +(?:탄환|총알|조각|반지|목걸이|팔찌|제품|메달|수저|화폐)", following)
+    ):
+        return False
+    if right.startswith("이"):
+        return bool(jongseong(left[-1]))
+    return compatible(left, right)
+
+
+def separate_auxiliary(left, right):
+    """A frequent contracted spelling cannot invalidate a spaced auxiliary."""
+    return left[-1] in "아어여해려워줘춰눠켜쳐봐" and right.startswith(
+        ("드리", "드린", "드릴", "드립", "드려", "드렸")
+    )
+
+
 # A free noun can end in 하 (e.g. 지하). Limit short stems and exclude
 # common nouns before interpreting a detached syllable as an ending.
 HA_ENDING = re.compile(r"게(?:도)?|고|는|기|지|든지|곤|려면|도록|면서|므로|겠습니다|겠다는|겠다")
@@ -240,6 +318,12 @@ def next_word_stronger(token, right, vocab):
     if not m:
         return False
     word = token + m[1]
+    if re.fullmatch(
+        r"(?:과(?:정|일|제|학(?:자)?|목|거|연|제물|실)|은(?:행|하|근|밀))"
+        r"(?:들)?(?:[이가을를은는과와에의도만]|에서|으로|까지|처럼|로|이다|하고|한|히)?",
+        word,
+    ):
+        return True
     if re.fullmatch(r"서비스하(?:기|는|며|면|고|다)|지식들(?:[을은이의])?", word):
         return True
     if re.fullmatch(r"도달(?:하[는지고]|했(?:을|다|고)|한|한다|할)|의존적(?:이다|인|으로)", word):

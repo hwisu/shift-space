@@ -149,6 +149,35 @@ class ProseTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.check.find(text), [])
 
+    def test_repeat_near_misaligned_symbols_is_a_diagnostic(self):
+        for text, span in [
+            ("🙂 중간값은 [to to 15]에 있다.", "to to"),
+            ("It starts with an an- object.", "an an"),
+            ("The range goes from to to zero.", "to to"),
+            ("The graph of of is on page two.", "of of"),
+            ("A TITLE THE the next step.", "THE the"),
+        ]:
+            with self.subTest(text=text):
+                (hit,) = self.check.find(text)
+                self.assertEqual(hit["rule"], "en.repeat")
+                self.assertTrue(hit["review_only"])
+                self.assertEqual(hit["offset"], text.index(span) + 1)
+                self.assertEqual(hit["before"], hit["after"])
+                self.assertEqual(hit["before"], span)
+                self.assertFalse(EnglishChecker(ignore=[span]).find(text))
+
+    def test_repeat_in_explanations_and_stack_contents(self):
+        for text in [
+            '패턴 "the the"로 중복되는 단어를 찾아낸다.',
+            "This literally means ‘the the people.’",
+            "피연산자 스택 (연산 후) this this, this",
+            "Operand stack: this this, this",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+        self.contrast('He said, "the the keys are missing."', 'He said, "the keys are missing."')
+        self.contrast("We opened the the window.", "We opened the window.")
+
     def test_ocr_context_and_document_isolation(self):
         self.assertEqual(self.check.find("Morgan Kautmann")[0]["after"], "Kaufmann")
         self.assertEqual(self.check.find("Dr Kautmann"), [])

@@ -12,10 +12,12 @@ from .korean_evidence import inflected_gap
 from .korean_spacing import (
     POSTPOSITION,
     corroborated,
+    detached_ending,
     independent_in_context,
     next_word_stronger,
     predicate_gap,
     prose_boundary,
+    separate_auxiliary,
 )
 
 KO_TOKEN = re.compile("[가-힣]+")
@@ -234,7 +236,7 @@ def korean_join(x, y, vocab, *, at_break=False):
     phrase = x + " " + y
     if x == "끝" and y in {"으로", "으로의", "으로는", "으로도"}:
         return z
-    if phrase == "계속 이어서" or (x == "붙여" and y.startswith("넣")):
+    if phrase == "계속 이어서" or (x == "붙여" and y.startswith("넣")) or separate_auxiliary(x, y):
         return None
     # A main verb can stand apart from its auxiliary. This is independent
     # of the frequency of the joined spelling in the same document.
@@ -897,6 +899,8 @@ class KoreanChecker:
                     ):
                         after = "가진다"
                     right = visible[m.end() : m.end() + 48]
+                    if not after and detached_ending(previous[0], m[0], right):
+                        after = previous[0] + m[0]
                     if m[0] == "는데":
                         after = _restore_de(after, right)
                     if (

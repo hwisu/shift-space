@@ -51,6 +51,50 @@ class SpacingTests(unittest.TestCase):
                 )
                 self.assertFalse(self.checker.find(text.replace(before, after)))
 
+    def test_detached_endings_in_short_text_and_mixed_prose(self):
+        for pair in (
+            "휴양지 에서도",
+            "책꽂이 를",
+            "검산함 으로써",
+            "연필 을",
+            "선풍기 에는",
+            "제작자에게 는",
+            "보석만 으로도",
+            "전시장 과 관람객",
+            "문제없겠지 만",
+            "개선책 이라고",
+        ):
+            with self.subTest(pair=pair):
+                text = f"📖 API로 {pair}."
+                (hit,) = self.checker.find(text)
+                self.assertEqual(hit["offset"], text.index(pair) + 1)
+                self.assertEqual(hit["before"], " ".join(pair.split()[:2]))
+                self.assertEqual(hit["after"], hit["before"].replace(" ", ""))
+                self.assertFalse(self.checker.find(text.replace(pair, pair.replace(" ", "", 1))))
+
+    def test_detached_ending_contrasts(self):
+        for text, wrong in [
+            ("문방구 으로", "문방구으로"),
+            ("거울 으로도", "거울으로도"),
+            ("우산 를", "우산를"),
+            ("어제 만든 은 반지", "만든은"),
+            ("화폐로 쓰인 은 12, 38", "쓰인은"),
+            ("연구 과 정을 기록한다.", "연구과"),
+            ("분석 과", "분석과"),
+            ("관련 과 교수님", "관련과"),
+            ("이것이 바로 은 탄환이다.", "바로은"),
+            ("다른 은 행으로 보냈다.", "다른은"),
+        ]:
+            with self.subTest(text=text):
+                self.assertNotIn(wrong, [hit["after"] for hit in self.checker.find(text)])
+
+    def test_nonmandatory_join_before_polite_auxiliary(self):
+        for phrase in ("보여 드리겠습니다", "열어 드릴게요", "알려 드려요", "나눠 드렸습니다"):
+            with self.subTest(phrase=phrase):
+                vocab = self.checker.document_vocabulary([phrase.replace(" ", "")] * 10 + [phrase])
+                self.assertFalse(self.checker.find(phrase, vocabulary=vocab))
+                self.assertFalse(self.checker.find_boundary(*phrase.split(), vocabulary=vocab))
+
     def test_intact_terms_and_ordinary_spaces(self):
         for text in (
             "해시 테이블을 확인했다.",
