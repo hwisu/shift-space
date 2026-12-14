@@ -8,6 +8,7 @@ from collections import Counter
 import matchum
 
 from .common import EXAMPLE, PROTECTED, _finding
+from .korean_evidence import inflected_gap
 from .korean_spacing import (
     POSTPOSITION,
     corroborated,
@@ -131,6 +132,7 @@ COMPOUNDS = re.compile(
     r"객체 지향|딥 러닝|머신 러닝|인구 조사|오픈 소스|자료 구조|메타 프로그래밍|빅 엔디언|리틀 엔디언|"
     r"빠른 정렬|바이트 열|작업 부하|유지 보수|확률 변수|기약 분수|행 우선|열 우선|하드 디스크|"
     r"매개 변수|컴퓨터 과학|기계 학습|컴파일 타임|의사 결정|런 타임|우선 순위|"
+    r"검색 엔진|평균 제곱|다중 선형|참고 문헌|(?:전방|후방) 탐색|의사 소통|상호 운용|"
     r"요구 사항|상호 작용|연립 방정식|허블 상수|웹 (?:사이트|페이지)|주 기억장치|버전 업)"
 )
 LEFT_WORDS = _words("한 두 세 몇 그 저 이 더 새 될 할 못 잘 제 큰 각 첫 나 네 내 다른 안 수")
@@ -226,7 +228,7 @@ def korean_join(x, y, vocab, *, at_break=False):
     phrase = x + " " + y
     if x == "끝" and y in {"으로", "으로의", "으로는", "으로도"}:
         return z
-    if phrase == "계속 이어서":
+    if phrase == "계속 이어서" or (x == "붙여" and y.startswith("넣")):
         return None
     if x in {"무", "어", "누"} and QUESTION_WORD.fullmatch(z):
         return z
@@ -352,7 +354,7 @@ def korean_join(x, y, vocab, *, at_break=False):
         return None
     freq = vocab.ko
     n = freq[z]
-    if _split_noun(x, y, vocab):
+    if _split_noun(x, y, vocab) or inflected_gap(x, y, vocab):
         return z
     if len(x) > 1 and y in LONG_PARTICLES and freq[x] >= 3 and x[-1] not in "도의로는를에과와고가이은을":
         return z
@@ -779,6 +781,12 @@ class KoreanChecker:
             )
             after = None if interrupted else _context_join(left[: -len(x[0])][-16:], x[0], y[0])
             after = after or korean_join(x[0], y[0], vocabulary, at_break=continuation)
+            if (
+                after
+                and y[0] in {"들은", "들을"}
+                and independent_in_context("", x[0], y[0], right[len(y[0]) :])
+            ):
+                return []
             if y[0] == "는데" and not interrupted:
                 after = _restore_de(after, right[len(y[0]) :])
             if not after and not interrupted:

@@ -259,6 +259,13 @@ def next_word_stronger(token, right, vocab):
 
 def independent_in_context(before, left, token, right):
     """Keep demonstratives, adverbs and verb stems separate from a complete word."""
+    # 듣다 before a bound noun can look like a detached plural suffix.
+    if token == "들을" and re.match(
+        r" +(?:(?:수|줄|기회|필요|때)(?:가|는|도|를|에)?(?![가-힣])|만[하한했])", right
+    ):
+        return True
+    if token == "들은" and re.match(r" +(?:대로|바로는|적이|적은|적도|후에)(?![가-힣])", right):
+        return True
     if left == "미" and token == "국도":
         return bool(re.match(r" +[0-9]", right))
     if left == "의" and token == "해" and re.search(r"[a-zA-Z0-9)]$", before):
