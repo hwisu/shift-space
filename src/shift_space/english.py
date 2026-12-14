@@ -149,6 +149,18 @@ class Vocabulary(Counter):
             self.hyphens.update(w.lower() for w in re.findall(r"\b[a-zA-Z]+-[a-zA-Z]+\b", text))
 
 
+LINK = frozenset(
+    "the an of and by or as than in into for from to a is be that which each every its this these those with on at can may will would must might have their our your".split()  # noqa: SIM905
+)
+# An article followed directly by another function word can indicate a
+# missing inline formula or a column break, not a simple line wrap.
+AFTER_ARTICLE = frozenset(
+    "a an the in into at of and by or than to with from for on be is their our your this these those".split()  # noqa: SIM905
+)
+PROSE_END = re.compile(r"(?:[a-z]+ ){2,}[a-z]+$")
+PROSE_START = re.compile(r"^[a-z]+ [a-z]+ [a-z]+")
+
+
 class EnglishChecker:
     """Check English prose using dictionary counts and contextual evidence."""
 
@@ -289,7 +301,7 @@ class EnglishChecker:
             return None
         return best.capitalize() if token.istitle() else best
 
-    def find_boundary(self, left, right, *, vocabulary=None):
+    def find_boundary(self, left, right, *, vocabulary=None, interrupted=False):
         """A paragraph-spanning hit is a review request, never permission to remove markup."""
         if not left or not right:
             return []
@@ -297,6 +309,31 @@ class EnglishChecker:
         joined = a + "¶" + b
         if any(c in joined for c in ("://", "@", "\x60")) or "¶" in left[-len(a) :] or "¶" in b:
             return []
+        if (
+            not interrupted
+            and (a in LINK or b in LINK)
+            and a in self.en
+            and b in self.en
+            and a != b
+            and not (a in {"the", "a", "an"} and b in AFTER_ARTICLE)
+            and len(left) >= 32
+            and len(right) >= 24
+            and PROSE_END.search(left[-80:])
+            and PROSE_START.match(right)
+            and a not in self.ignore
+            and b not in self.ignore
+            and joined not in self.ignore
+        ):
+            return [
+                _finding(
+                    left + "¶" + right,
+                    len(left) - len(a),
+                    len(left) + 1 + len(b),
+                    a + " " + b,
+                    "en.continuation",
+                    "Check whether this sentence continues across a paragraph break.",
+                )
+            ]
         if a.endswith("-") and (m := HYPHEN.search(joined)):
             after = english_join(m[1], m[2], self.en, vocabulary)
             if after and after.lower() not in self.ignore and m[0].lower() not in self.ignore:

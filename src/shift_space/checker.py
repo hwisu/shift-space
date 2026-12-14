@@ -9,6 +9,7 @@ from .korean import Vocabulary as KoreanVocabulary
 from .mixed import MixedChecker
 
 MESSAGES = {
+    "en.continuation": "앞뒤 문단이 같은 영어 문장인지 확인하세요.",
     "en.boundary": "줄 끝 하이픈과 다음 문단을 확인하세요.",
     "en.collocation": "관사 다음 단어의 첫 글자가 누락되었는지 확인하세요.",
     "en.repeat": "반복어인지 원문의 열이 섞였는지 확인하세요.",
@@ -43,11 +44,11 @@ class Checker:
                 profile.add_text(text)
         return profiles
 
-    def _find(self, method, *text, vocabulary):
+    def _find(self, method, *text, vocabulary, **options):
         hits = self.mixed.find(text[0]) if method == "find" and self.mixed else []
         for name, engine in self.engines.items():
             profile = vocabulary[name] if vocabulary is not None else None
-            for hit in getattr(engine, method)(*text, vocabulary=profile):
+            for hit in getattr(engine, method)(*text, vocabulary=profile, **options):
                 if hit["rule"] in MESSAGES:
                     hit = dict(hit, message=MESSAGES[hit["rule"]])
                 hits.append(hit)
@@ -62,5 +63,6 @@ class Checker:
     def find(self, text, *, vocabulary=None):
         return self._find("find", text, vocabulary=vocabulary)
 
-    def find_boundary(self, left, right, *, vocabulary=None):
-        return self._find("find_boundary", left, right, vocabulary=vocabulary)
+    def find_boundary(self, left, right, *, vocabulary=None, interrupted=False):
+        """Set interrupted if a figure, code listing or section break separates these texts."""
+        return self._find("find_boundary", left, right, vocabulary=vocabulary, interrupted=interrupted)

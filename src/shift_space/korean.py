@@ -8,11 +8,16 @@ from collections import Counter
 import matchum
 
 from .common import EXAMPLE, PROTECTED, _finding
+from .korean_spacing import POSTPOSITION, corroborated, next_word_stronger, predicate_gap
 
 KO_TOKEN = re.compile("[가-힣]+")
+PUNCT_GAP = re.compile(
+    r"(?:(?<=[다요죠까네오니군야자어지나])[.!?]|(?<=[가-힣]),)"
+    r"(?=[가-힣])(?!라고|라는|라며|라니|라서|라면|라던|이라고|이라는|였[다던고]|으로|에서는|까지|[은는이가을를과와의에로](?![가-힣]))"
+)
 # Explicit strong forms also work in short texts without frequency evidence.
 BARE_NOUN = re.compile(
-    r"(?:가능성|애플리케이션|앱|라이브러리|프레임워크|브라우저|아키텍처|프로젝트|파일|버그|"
+    r"(?:가능성|날짜|에러|의견|의존성|로직|클라이언트|인스트럭션|포인터|디스크|키보드|애플리케이션|앱|라이브러리|프레임워크|브라우저|아키텍처|프로젝트|파일|버그|"
     r"컴파일러|디렉터리|패키지|버전|저장소|원소|문서|지하철역|연구자|연구소|"
     r"독자|장점|단점|방향|질문|문장|출판물|선택지|단계|실험|사례|예시|"
     r"프로그래머|함수|방법|방식|소리|변수|명령어|테스트|시스템|인터페이스|경우|문제|부분|알고리즘|컴퓨터|메모리|소프트웨어|하드웨어|데이터|문자열|클래스|객체|코드|"
@@ -111,6 +116,8 @@ AUXILIARIES = _words(
 )
 COMPOUNDS = re.compile(
     r"(?:이 메일|환경 설정|정규 표현식|부동 소수점|데이터 (?:센터|타입)|운영 체제|연습 문제|집적 회로|"
+    r"딥 러닝|머신 러닝|인구 조사|오픈 소스|자료 구조|메타 프로그래밍|빅 엔디언|리틀 엔디언|"
+    r"빠른 정렬|바이트 열|작업 부하|유지 보수|확률 변수|기약 분수|행 우선|열 우선|하드 디스크|"
     r"매개 변수|컴퓨터 과학|기계 학습|컴파일 타임|의사 결정|런 타임|우선 순위|"
     r"요구 사항|상호 작용|연립 방정식|허블 상수|웹 (?:사이트|페이지)|주 기억장치|버전 업)"
 )
@@ -163,10 +170,23 @@ def _split_noun(x, y, vocab):
     return y[-1] not in wrong
 
 
-def korean_join(x, y, vocab):
+def korean_join(x, y, vocab, *, at_break=False):
     """Suggest a single lexical unit. Do not infer arbitrary pairs in short texts."""
     z = x + y
     phrase = x + " " + y
+    if y == "의" and BARE_NOUN.fullmatch(x):
+        return z
+    if (
+        x in {"전부", "모두", "거의", "대부분", "이미", "벌써", "함께", "아직", "지금", "매우"}
+        and y == "다"
+    ):
+        return None
+    if (
+        len(x) > 1
+        and x.endswith(("아", "어", "여", "고"))
+        and re.match("^(있|없|오고|가는|있는|오는|주는|주고|보다)", y)
+    ):
+        return None
     if (x in STANDALONE or NOUN.fullmatch(x)) and y in STANDALONE_NEXT or y in AUXILIARIES:
         return None
     if y == "미만" and x in {
@@ -260,6 +280,8 @@ def korean_join(x, y, vocab):
         )
     ):
         return z
+    if predicate_gap(x, y):
+        return z
     if not isinstance(vocab, Vocabulary):
         return None
     freq = vocab.ko
@@ -309,6 +331,12 @@ def korean_join(x, y, vocab):
             and sum(v.startswith(tail[0]) for v in variants) >= 2
         ):
             return z
+    if (
+        (at_break or x not in LEFT_WORDS)
+        and (at_break or y not in RIGHT_WORDS or y in ("고", "지", "다"))
+        and corroborated(x, y, vocab, at_break=at_break)
+    ):
+        return z
     if not n or y.startswith(
         ("것", "때", "수있", "수없", "대로", "만큼", "밖에", "중인", "중이", "만에")
     ):
@@ -447,6 +475,44 @@ def korean_checker(nouns=(), ignore=()):
     )
     for key, pattern, replacement, message in [
         (
+            "degree",
+            r"(?<!\w)(그|이) +(만큼|뿐|대로)(?=(?:만|도|은|이다|입니다|이며|이라|이니|이었다|인|일|이나|이고)?(?!\w))",
+            lambda m: (
+                None
+                if m[2] == "대로"
+                and re.match(
+                    r" +(?:위|옆|건너|주변|아래|한복판|가운데|끝|맞은편|너머|건물|변)",
+                    m.string[m.end() :],
+                )
+                else m[1] + m[2]
+            ),
+            "정도나 상태를 나타내는 한 단어인지 확인하세요.",
+        ),
+        (
+            "only",
+            r"(?<!\w)(하나|둘|한 +개|한 +명|두 +개|[0-9]+(?:개|명|건|번|마리)) +밖에(?= +(?:없|안 |남지|못|모르|되지|되질|가지지))",
+            lambda m: m[1] + "밖에",
+            "수량을 한정하는 ‘밖에’는 붙여 씁니다.",
+        ),
+        (
+            "limited",
+            r"(?<!\w)(할|될|갈|볼|올|쓸)뿐(?=(?:이[다며고]|입니다|인|만|이라)?(?!\w)(?! +더러))",
+            lambda m: m[1] + " 뿐",
+            "관형어 뒤의 의존 명사 ‘뿐’을 띄어 씁니다.",
+        ),
+        (
+            "since",
+            r"([가-힣][한된진낸쓴간온본은든난친른])지(?=(?:도|는|가)? +(?:오래(?:다|되|됐|전)|얼마 +(?:안|되지|못)|한참 +(?:되|됐)|(?:어느덧 +)?(?:몇|한|두|[0-9]+) *(?:해|년|달|개월|시간)(?![가-힣])))",
+            lambda m: m[1] + " 지",
+            "시간의 경과를 나타내는 의존 명사 ‘지’를 띄어 씁니다.",
+        ),
+        (
+            "indirect",
+            r"(?<!\w)(할|될|갈|올|볼|쓸) +지(?=(?:도|는|를)? +(?:잘 +)?(?:모르|모른|몰|알|생각|판단|확인|결정|고민|물어|궁금))",
+            lambda m: m[1] + "지",
+            "간접 의문을 나타내는 어미를 붙여 씁니다.",
+        ),
+        (
             "elapsed",
             r"([가-힣][한된진낸간쓴온본은든난친른])지(?= +(?:벌써 +|이제 +|만 +|약 +)?(?:\d+|한|두|세|네|몇|다섯|열|수) *(?:분|초|시간|달|개월|주|해|년|일)(?:[이가을은된째만도]|[^\w]|$))",
             lambda m: m[1] + " 지",
@@ -495,7 +561,7 @@ def korean_checker(nouns=(), ignore=()):
         ),
         (
             "purpose",
-            r"(?<=[가-힣])(?<![했됐었았였])는데(?= +(?:필요한|필요하|필요했|쓰이는|사용되는|사용되었|사용된다|도움이|유용하|유용했|성공했|실패했|드는 비용|드는 시간|걸리는 시간|걸린 시간|걸린다|얼마나 걸|소요되는|소요된))",
+            r"(?<=[가-힣])(?<![했됐었았였])는데(?= +(?:필요한|필요하|필요했|필요로 +하|쓰이는|쓰인다|사용되는|사용되었|사용된다|사용될 +수|사용한다|도움을 +[주준줄]|도움이|성공하[면는]|유용하|유용했|성공했|실패했|드는 비용|드는 시간|걸리는 시간|걸린 시간|걸린다|얼마나 걸|소요되는|소요된))",
             lambda m: "는 데",
             "용도나 대상인 일을 가리키는 ‘데’를 띄어 씁니다.",
         ),
@@ -603,7 +669,7 @@ class KoreanChecker:
             vocab.add_text(text)
         return vocab
 
-    def find_boundary(self, left, right, *, vocabulary=None):
+    def find_boundary(self, left, right, *, vocabulary=None, interrupted=False):
         """A paragraph-spanning hit is a review request, never permission to remove markup."""
         if not left or not right:
             return []
@@ -614,7 +680,38 @@ class KoreanChecker:
         if (x := re.search("[가-힣]+$", a)) and (y := KO_TOKEN.match(b)):
             if x[0] == "미" and re.match(r"국도 +[0-9]", right):
                 return []
-            after = korean_join(x[0], y[0], vocabulary)
+            if (
+                interrupted
+                and POSTPOSITION.fullmatch(y[0])
+                and not predicate_gap(x[0], y[0])
+                and x[0] != "때문"
+            ):
+                return []
+            continuation = (
+                len(left) > len(x[0]) + 3
+                and len(right) > len(y[0])
+                and not right.startswith(("이 ", "가 ", "와 "))
+            )
+            after = korean_join(x[0], y[0], vocabulary, at_break=continuation)
+            if (
+                not interrupted
+                and not after
+                and continuation
+                and len(left) >= 14
+                and len(right) >= 12
+                and (
+                    x[0] == "수"
+                    and re.search("[가-힣] 수$", left)
+                    and re.fullmatch("(?:있|없)(?:다|고|는|는지|다는|도록|음을|게|지만|습니다)", y[0])
+                    or matchum.jongseong(x[0][-1]) == "ㄹ"
+                    and y[0] in ("수", "수도", "때")
+                    and re.match(r"(?:수도? (?:있|없)|때 )", right)
+                )
+            ):
+                after = x[0] + " " + y[0]
+                rule = "ko.continuation"
+            else:
+                rule = "ko.boundary"
             if after and after not in self.ignore and x[0] + "¶" + y[0] not in self.ignore:
                 return [
                     _finding(
@@ -622,8 +719,10 @@ class KoreanChecker:
                         len(left) - len(x[0]),
                         len(left) + 1 + len(y[0]),
                         after,
-                        "ko.boundary",
-                        "문단 경계에서 단어가 끊겼는지 확인하세요.",
+                        rule,
+                        "문단 경계에서 문장이 끊겼는지 확인하세요."
+                        if rule == "ko.continuation"
+                        else "문단 경계에서 단어가 끊겼는지 확인하세요.",
                     )
                 ]
         return []
@@ -635,6 +734,17 @@ class KoreanChecker:
             visible = pattern.sub(lambda m: "\ufffc" * len(m[0]), visible)
         hits = []
         if KO_TOKEN.search(visible):
+            for m in PUNCT_GAP.finditer(visible):
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(),
+                        m.end(),
+                        m[0] + " ",
+                        "ko.punctuation",
+                        "문장 부호 뒤에 공백이 필요한지 확인하세요.",
+                    )
+                )
             for m in re.finditer(
                 r"(?<!\w)(오류|클릭|결함|수익|생산|증가|완료|해결|달성|응답|실패|손실|이혼|비트|선택|발생|이용|백분|성공|확|출석|합격|효|점유|가동|회전|사용)(율|률)(?=$|[^가-힣]|은|이|을|과|도|만|로|의|에)",
                 visible,
@@ -702,6 +812,14 @@ class KoreanChecker:
                     after = korean_join(previous[0], m[0], vocabulary)
                     if (
                         after
+                        and not (
+                            previous[0] == "알"
+                            and m[0] == "게"
+                            and re.match(
+                                r" +(?:뭐|무엇|없|있|아니|아냐|많|남|별로|하나)", visible[m.end() :]
+                            )
+                        )
+                        and not next_word_stronger(m[0], visible[m.end() : m.end() + 25], vocabulary)
                         and after not in self.ignore
                         and not (
                             m[0] == "서"
