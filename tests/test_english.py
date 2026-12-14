@@ -24,6 +24,28 @@ class ProseTests(unittest.TestCase):
         self.assertEqual(old, new)
         self.assertEqual(self.check.find(new), [])
 
+    def test_context_before_dictionary_substitution(self):
+        self.contrast("The rule isconsistent with the rest.", "The rule is consistent with the rest.")
+        self.contrast("It ispossible.", "It is possible.")
+        self.contrast("Our data isvalid but incomplete.", "Our data is valid but incomplete.")
+        self.contrast("She didn't havea plan.", "She didn't have a plan.")
+        self.contrast(
+            "We removed a step, thereb saving time.", "We removed a step, thereby saving time."
+        )
+
+    def test_context_does_not_split_identifiers_or_negative_adjectives(self):
+        for text in (
+            "This is inconsistent with the rule.",
+            "It is impossible.",
+            "def isconsistent(value):",
+            "The check \x60isconsistent\x60 returns false.",
+            "This isvalid.js",
+            "A method isvalid() returns false.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.check.find(text))
+        self.assertFalse(EnglishChecker(ignore=["is consistent"]).find("It isconsistent."))
+
     def test_plain_text_code_and_filenames(self):
         self.contrast("See speling.py for the speling.", "See speling.py for the spelling.")
         for sample in (

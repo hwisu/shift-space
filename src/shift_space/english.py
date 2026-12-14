@@ -141,6 +141,37 @@ EN_CONTEXT = (
         "sequential gradient descent",
     ),
 )
+# A spell-only candidate such as "inconsistent" can reverse the meaning
+# when "is" was joined to an adjective. Require evidence on both sides.
+PREDICATE_SUBJECT = re.compile(
+    r"\b(?:it|this|that|the [a-z]+|an? [a-z]+|(?:our|your|each|this|that) [a-z]+) +$",
+    re.IGNORECASE,
+)
+FUSED_PREDICATE = re.compile(
+    r"is(consistent|correct|complete|possible|valid|available|visible|empty|equal|different|"
+    r"ready|true|false|required|important|necessary|unknown|defined|unique|positive|negative)"
+    r"(?=[,;?!]|\.(?!\w)| +(?:but|and|or|with|if|when|for|to|from|in|on|by|because|as)\b|$)"
+)
+
+
+def context_repair(token, left, right):
+    if (
+        (m := FUSED_PREDICATE.match(token + right))
+        and len(m[0]) == len(token)
+        and PREDICATE_SUBJECT.search(left)
+    ):
+        return "is " + m[1]
+    if token == "thereb" and left.endswith(", ") and re.match(r" +[a-z]{3,}ing\b", right):
+        return "thereby"
+    if (
+        token == "havea"
+        and re.search(r"\b(?:(?:do|does|did)n['’]t|not) +$", left)
+        and re.match(r" +[b-df-hj-np-tv-z][a-z]{2,}\b", right)
+    ):
+        return "have a"
+    return None
+
+
 LATIN = re.compile(r"\bin +loco +parentis\b", re.IGNORECASE)
 OCR_PATTERN = re.compile(r"rn|in|li|cl|vv|[tflm]")
 CONFUSIONS = dict(OCR_PAIRS, m="n", l="i", f="t")
@@ -572,6 +603,25 @@ class EnglishChecker:
                 visible[max(0, m.start() - 16) : m.start()]
             ):
                 continue
+            if token.startswith(("is", "thereb", "havea")):
+                if visible.startswith("(", m.end()):
+                    continue
+                repair = context_repair(
+                    token, visible[max(0, m.start() - 48) : m.start()], visible[m.end() : m.end() + 48]
+                )
+                if repair:
+                    if repair not in self.ignore:
+                        hits.append(
+                            _finding(
+                                text,
+                                m.start(),
+                                m.end(),
+                                repair,
+                                "en.context",
+                                "Check for a lost space or letter in this phrase.",
+                            )
+                        )
+                    continue
             if token.islower() or token.istitle():
                 fixed = self._ocr(token, visible[max(0, m.start() - 24) : m.start()], vocabulary)
                 if fixed:
