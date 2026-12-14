@@ -181,3 +181,31 @@ class ProseTests(unittest.TestCase):
         self.assertEqual((hit["before"], hit["after"], hit["offset"]), ("learn-¶ing", "learning", 5))
         self.assertEqual(self.check.find_boundary("well-", "known"), [])
         self.assertEqual(self.check.find_boundary("https://example.org/learn-", "ing"), [])
+
+    def test_repeated_ocr_letter_uses_document_evidence(self):
+        for evidence, expected in (
+            ("shirt " * 6, ["shirt"]),
+            ("shift " * 5, ["shift"]),
+            ("shirt shift " * 6, []),
+            ("shirt " * 4, []),
+            ("shirt " * 9 + "shift " * 3, ["shirt"]),
+            ("shirt " * 2 + "shift " * 9, ["shift"]),
+        ):
+            with self.subTest(evidence=evidence):
+                text = '이름은 "shitt"입니다.'
+                vocab = self.check.document_vocabulary([evidence, text])
+                hits = self.check.find(text, vocabulary=vocab)
+                self.assertEqual([h["after"] for h in hits], expected)
+                for hit in hits:
+                    self.assertEqual((hit["before"], hit["offset"]), ("shitt", 6))
+
+    def test_repeated_ocr_letter_controls(self):
+        vocab = self.check.document_vocabulary(["shirts " * 9, "shitts"])
+        self.assertEqual(self.check.find("Shitts", vocabulary=vocab)[0]["after"], "Shirts")
+        for text in ("shitts.html", "the shirts", "two shifts", "shitts == 1"):
+            self.assertEqual(self.check.find(text, vocabulary=vocab), [])
+        other = self.check.document_vocabulary(["sorter " * 8, "sotter"])
+        self.assertEqual(self.check.find("sotter", vocabulary=other)[0]["after"], "sorter")
+        self.assertEqual(self.check.find("sotter")[0]["after"], "softer")
+        checker = EnglishChecker(ignore=["shitts"])
+        self.assertEqual(checker.find("shitts", vocabulary=vocab), [])

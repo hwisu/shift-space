@@ -314,6 +314,19 @@ class EnglishChecker:
         if len(choices) != 1:
             return None
         best = choices[0]
+        # A doubled t can also be a misread rt. Keep the original f/t
+        # reading unless the document actually supports the competing word.
+        if vocabulary and "tt" in word and "ft" in best:
+            alternative = word.replace("tt", "rt", 1)
+            if (
+                best == word.replace("tt", "ft", 1)
+                and alternative in self.en
+                and vocabulary[alternative]
+            ):
+                if vocabulary[alternative] >= max(5, 5 * vocabulary[word], 3 * vocabulary[best]):
+                    return alternative.capitalize() if token.istitle() else alternative
+                if vocabulary[best] < 3 * vocabulary[alternative]:
+                    return None
         if (
             best not in TECHNICAL
             and not (word.startswith("l") and best.startswith("i") and context.endswith(" "))
