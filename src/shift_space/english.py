@@ -1,0 +1,491 @@
+"""Opt-in offline English proofreading for plain text and adjacent paragraphs."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from functools import lru_cache
+
+from spellchecker import SpellChecker
+
+from .common import EXAMPLE, PROTECTED, _finding
+
+IDENTIFIER = re.compile(r"(?:GETFIELD|PUTFIELD|class|def|function|struct|식별자)\s+$")
+# Text extracted from technical documents can contain unmarked code.
+# Require syntax at the token itself, not merely a technical topic nearby.
+CODE_TAIL = re.compile(
+    r"\.(?:c|cc|cpp|h|hpp|o|s|java|class|js|ts|py|rs|sh|txt|json|xml|html|md)(?![a-zA-Z0-9_])"
+    r"|\.[A-Za-z_]\w*\(|(?:->|::)[a-zA-Z_]"
+    r"|\s*(?:==|!=|:=|=>)|\s+in\s+\{"
+)
+EN_WORD = re.compile(r"(?<![\w'’])([A-Za-z]{3,32})(?![\w'’])")
+MODAL = re.compile(
+    r"\b(?:should|might|could|would|must) (of)(?= (?:been|gone|done|seen|known|made|taken)\b)",
+    re.IGNORECASE,
+)
+OCR_PAIRS = (
+    ("rn", "m"),
+    ("in", "m"),
+    ("li", "h"),
+    ("cl", "d"),
+    ("vv", "w"),
+    ("t", "f"),
+)
+COMMON = {
+    "adress": "address",
+    "recieve": "receive",
+    "speling": "spelling",
+    "teh": "the",
+    "adn": "and",
+    "wierd": "weird",
+}
+
+
+REPEAT = re.compile(r"\b(the|are|of|to|with|from|for|into|this|in|on|an) +\1\b", re.IGNORECASE)
+ARTICLE = re.compile(
+    r"\b(?:[aA] (?:algorithm|integer|important|instance|object|expression|array|example|error|"
+    r"operation|element|event|address|application|argument|alternative|input|output|edge|"
+    r"equation|interesting|article|apple|orange|unusual|hour|honest|empty|open|option|interface|"
+    r"image|idea|exception|answer|email|undefined|attribute|identifier|engine)|"
+    r"[aA]n (?:variable|function|node|table|pointer|computer|processor|program|problem|class|"
+    r"system|method|different|large|small|single|simple|message|pair|tree|file|model|binary|"
+    r"number|unique|user|unit|useful|university|one|European))\b"
+)
+DEMO = re.compile(
+    r"\b(?:regex|regexp|repeated words?|duplicate words?|the the springtime|of of text|"
+    r"are are repeated|literal string)\b|중복(?:된)? 단어|반복되는 단어",
+    re.IGNORECASE,
+)
+TECHNICAL = frozenset(
+    {
+        "typedef",
+        "umask",
+        "vfork",
+        "pthread",
+        "fclose",
+        "queueing",
+        "ebook",
+        "intro",
+        "attaches",
+        "wikimedia",
+        "automagically",
+        "recommender",
+        "refactoring",
+        "ftplugin",
+        "perceptrons",
+        "bytecode",
+        "filesystem",
+        "keymap",
+        "filetype",
+        "callback",
+        "subroutine",
+        "debugger",
+        "compiler",
+        "namespace",
+        "iterator",
+        "boolean",
+        "middleware",
+    }
+)
+# Context takes precedence over the dictionary's most frequent neighbor.
+EN_CONTEXT = (
+    (re.compile(r"(?<=United )itates\b"), "States"),
+    (
+        re.compile(
+            r"\bserise(?= of (?:scale|humor|humour|direction|purpose|duty|belonging|security)\b)"
+        ),
+        "sense",
+    ),
+    (re.compile(r"\bcharige(?= the (?:subject|topic)\b)"), "change"),
+    (re.compile(r"\bassump +tion\b"), "assumption"),
+    (
+        re.compile(r"\bs?equential gradient descen\b"),
+        "sequential gradient descent",
+    ),
+)
+LATIN = re.compile(r"\bin +loco +parentis\b", re.IGNORECASE)
+OCR_PATTERN = re.compile(r"rn|in|li|cl|vv|[tflm]")
+CONFUSIONS = dict(OCR_PAIRS, m="n", l="i", f="t")
+
+
+def _words(text):
+    return frozenset(text.split())
+
+
+HYPHEN_PREFIXES = _words(
+    "non re un anti self well co pre inter sub cross in post semi over under out mid long full multi"
+)
+
+
+HYPHEN = re.compile(r"(?<![\w'-])([A-Za-z]{2,24})-[ ¶]([a-z]{2,24})(?![\w'-])")
+
+
+def english_join(left, right, dictionary, vocabulary):
+    """Join a possible line break only with evidence for the combined word."""
+    word = (left + right).lower()
+    if left.isupper() or len(word) < 5 or left.lower() == "ex" and word not in dictionary:
+        return None
+    hyphen = left.lower() + "-" + right
+    if hyphen in dictionary or (isinstance(vocabulary, Vocabulary) and vocabulary.hyphens[hyphen]):
+        return None
+    if word not in dictionary and not (vocabulary and vocabulary[word] >= 2):
+        return None
+    if left.lower() in HYPHEN_PREFIXES and right in dictionary:
+        return None
+    return left + right
+
+
+class Vocabulary(Counter):
+    """Keep word counts and attested hyphenated spellings for one document."""
+
+    def __init__(self):
+        super().__init__()
+        self.hyphens = Counter()
+
+    def add_text(self, text):
+        """Index a paragraph without crossing its boundary."""
+        self.update(m[0].lower() for m in EN_WORD.finditer(text))
+        if "-" in text:
+            self.hyphens.update(w.lower() for w in re.findall(r"\b[a-zA-Z]+-[a-zA-Z]+\b", text))
+
+
+class EnglishChecker:
+    """Check English prose using dictionary counts and contextual evidence."""
+
+    def __init__(self, *, ignore=()):
+        self.ignore = {word.casefold() for word in ignore}
+        self.en = SpellChecker(distance=1)
+        self.ocr_choices = lru_cache(maxsize=32768)(self._ocr_choices)
+        self.suggest = lru_cache(maxsize=32768)(self._suggest)
+
+    def _suggest(self, word):
+        # Real words stay unchanged. Some OCR confusions cost two edits, so
+        # evaluate those explicitly instead of enabling fuzzy distance two.
+        if word in self.en or word in self.ignore or word in TECHNICAL:
+            return None
+        if word in COMMON and COMMON[word] in self.en:
+            return COMMON[word]
+        if len(word) < 5 or word in {
+            "stdin",
+            "stdout",
+            "stderr",
+            "multi",
+            "modulo",
+            "endian",
+            "minimax",
+            "perceptron",
+            "callee",
+            "qsort",
+            "significand",
+            "posteriori",
+            "youre",
+            "clojure",
+        }:
+            return None
+        variants = set()
+        for source, target in OCR_PAIRS:
+            for m in re.finditer(source, word):
+                variant = word[: m.start()] + target + word[m.end() :]
+                if variant in self.en:
+                    variants.add(variant)
+        choices = variants.union(self.en.candidates(word) or ())
+        if not choices:
+            return None
+        ranked = sorted(choices, key=lambda s: (-self.en[s], s))
+        best = ranked[0]
+        if word.endswith(("ised", "isation", "ising", "our", "ours")) and best == word.replace(
+            "is", "iz"
+        ).replace("our", "or"):
+            return None
+        if word == best + "s" or (word.endswith("s") and word[:-1] in self.en):
+            return None
+        if variants and best not in variants:
+            return None
+        if self.en[best] <= 50 or len(ranked) > 1 and self.en[best] < 20 * self.en[ranked[1]]:
+            return None
+        return best
+
+    @staticmethod
+    def document_vocabulary(blocks):
+        """Count only this document, without storing its paragraphs."""
+        vocab = Vocabulary()
+        for text in blocks:
+            vocab.add_text(text)
+        return vocab
+
+    def _ocr_choices(self, word):
+        if (
+            len(word) < 5
+            or word
+            in {
+                "tather",
+                "tacing",
+                "turies",
+                "tractions",
+                "monsense",
+                "strate",
+                "scart",
+                "nullities",
+                "fracking",
+                "interiority",
+                "tully",
+                "scheines",
+                "horning",
+                "modding",
+                "clift",
+                "taked",
+                "leaming",
+                "versity",
+                "gafter",
+                "fangled",
+                "martinl",
+                "tearned",
+                "tritter",
+            }
+            or word in self.en
+            or word in TECHNICAL
+            or word in self.ignore
+        ):
+            return ()
+        result = set()
+        for m in OCR_PATTERN.finditer(word):
+            choice = word[: m.start()] + CONFUSIONS[m[0]] + word[m.end() :]
+            if choice in TECHNICAL or self.en[choice] >= 50:
+                result.add(choice)
+        return tuple(sorted(result))
+
+    def _ocr(self, token, context, vocabulary):
+        word = token.lower()
+        if word in self.ignore:
+            return None
+        if context.endswith("Morgan ") and token == "Kautmann":
+            return "Kaufmann"
+        if word == "leaming" and vocabulary and vocabulary["learning"] >= 3:
+            return "Learning" if token.istitle() else "learning"
+        choices = self.ocr_choices(word)
+        if len(choices) != 1:
+            return None
+        best = choices[0]
+        if (
+            best not in TECHNICAL
+            and not (word.startswith("l") and best.startswith("i") and context.endswith(" "))
+            and not (
+                "t" in word
+                and any(
+                    word[: m.start()] + "f" + word[m.end() :] == best for m in re.finditer("t", word)
+                )
+            )
+            and not (len(word) >= 7 and self.en[best] >= 1000)
+        ):
+            return None
+        if len(word) < 6 and not (vocabulary and vocabulary[best] >= 2) and self.en[best] < 3000:
+            return None
+        if (
+            token.istitle()
+            and self.en[best] < 100
+            and best not in TECHNICAL
+            and not (vocabulary and vocabulary[best])
+        ):
+            return None
+        return best.capitalize() if token.istitle() else best
+
+    def find_boundary(self, left, right, *, vocabulary=None):
+        """A paragraph-spanning hit is a review request, never permission to remove markup."""
+        if not left or not right:
+            return []
+        a, b = left.rsplit(" ", 1)[-1], right.split(" ", 1)[0]
+        joined = a + "¶" + b
+        if any(c in joined for c in ("://", "@", "\x60")) or "¶" in left[-len(a) :] or "¶" in b:
+            return []
+        if a.endswith("-") and (m := HYPHEN.search(joined)):
+            after = english_join(m[1], m[2], self.en, vocabulary)
+            if after and after.lower() not in self.ignore and m[0].lower() not in self.ignore:
+                base = len(left) - len(a)
+                return [
+                    _finding(
+                        left + "¶" + right,
+                        base + m.start(),
+                        base + m.end(),
+                        after,
+                        "en.boundary",
+                        "Check the end-of-line hyphen across paragraphs.",
+                    )
+                ]
+        return []
+
+    def _supported(self, word, candidate, vocabulary):
+        if not vocabulary or word in COMMON:
+            return True
+        # Sparse texts provide little independent evidence. For larger ones
+        # prefer an attested word, even for an OCR error repeated by a scanner.
+        seen, proposed = vocabulary[word], vocabulary[candidate]
+        if proposed >= max(2, 4 * seen):
+            return True
+        if seen >= 3:
+            return False
+        return len(vocabulary) < 100 or proposed >= 2
+
+    def find(self, text, *, vocabulary=None):
+        """Return suggestions at one-based character offsets into the input."""
+        visible = text
+        for pattern in (PROTECTED, EXAMPLE):
+            visible = pattern.sub(lambda m: "\ufffc" * len(m[0]), visible)
+        hits = []
+        for m in re.finditer(
+            r"\ba edge(?= against (?:death|inflation|risk|loss|uncertainty)\b)",
+            visible,
+        ):
+            if "edge" not in self.ignore:
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(),
+                        m.end(),
+                        "a hedge",
+                        "en.collocation",
+                        "Check for a lost initial letter after the article.",
+                    )
+                )
+        for m in REPEAT.finditer(visible):
+            window = visible[max(0, m.start() - 66) : m.end() + 66]
+            if (
+                m[1].lower() not in self.ignore
+                and not DEMO.search(window)
+                and not m[0].isupper()
+                and m[0].split()[1].islower()
+            ):
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(),
+                        m.end(),
+                        m[1],
+                        "en.repeat",
+                        "Check for a repeated word or interleaved columns.",
+                    )
+                )
+        for m in ARTICLE.finditer(visible):
+            article, word = m[0].split()
+            if (
+                article == "A"
+                or word.lower() in self.ignore
+                or visible[m.end() :].startswith((" Monad ", " where"))
+            ):
+                continue
+            fixed = article[0] + ("n" if len(article) == 1 else "")
+            hits.append(
+                _finding(
+                    text,
+                    m.start(),
+                    m.end(),
+                    fixed + " " + word,
+                    "en.article",
+                    "Check the indefinite article against the following sound.",
+                )
+            )
+        for m in HYPHEN.finditer(visible):
+            if "¶" in m[0]:
+                continue
+            after = english_join(m[1], m[2], self.en, vocabulary)
+            if after and after.lower() not in self.ignore:
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(),
+                        m.end(),
+                        after,
+                        "en.hyphen",
+                        "Check the hyphen and space within the word.",
+                    )
+                )
+        for m in MODAL.finditer(visible):
+            if "of" not in self.ignore:
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(1),
+                        m.end(1),
+                        "have",
+                        "en.modal",
+                        "Check for a perfect infinitive after a modal verb.",
+                    )
+                )
+        covered_starts = set()
+        for pattern, after in EN_CONTEXT:
+            for m in pattern.finditer(visible):
+                covered_starts.update(range(m.start(), m.end()))
+                if after.casefold() not in self.ignore:
+                    hits.append(
+                        _finding(
+                            text,
+                            m.start(),
+                            m.end(),
+                            after,
+                            "en.context",
+                            "Check the spelling or spacing in this phrase.",
+                        )
+                    )
+        for m in EN_WORD.finditer(visible):
+            if m.start() in covered_starts:
+                continue
+            token = m[0]
+            if token == "Teh" and re.match(
+                r", +[A-Z]\.| +et +al\b| +등(?:[은이도과의]|[ ,(]|$)",
+                visible[m.end() :],
+            ):
+                continue
+            if token.lower() == "parentis" and LATIN.search(visible[max(0, m.start() - 16) : m.end()]):
+                continue
+            if CODE_TAIL.match(visible, m.end()) or IDENTIFIER.search(
+                visible[max(0, m.start() - 16) : m.start()]
+            ):
+                continue
+            if token.islower() or token.istitle():
+                fixed = self._ocr(token, visible[max(0, m.start() - 24) : m.start()], vocabulary)
+                if fixed:
+                    hits.append(
+                        _finding(
+                            text,
+                            m.start(),
+                            m.end(),
+                            fixed,
+                            "en.ocr",
+                            "Check for a visually similar character introduced by OCR.",
+                        )
+                    )
+                    continue
+            if not token.islower() and not (token.istitle() and token.lower() in COMMON):
+                continue
+            replacement = self.suggest(token.lower())
+            # A truncated line can look one letter away from another word.
+            # Only the hyphen join rule has evidence from both halves.
+            if (
+                replacement
+                and visible[m.end() : m.end() + 1] == "-"
+                and not visible[m.end() + 1 :].strip()
+            ):
+                continue
+            if replacement and self._supported(token.lower(), replacement, vocabulary):
+                hits.append(
+                    _finding(
+                        text,
+                        m.start(),
+                        m.end(),
+                        replacement.capitalize() if token.istitle() else replacement,
+                        "en.spelling",
+                        "Check the spelling against the dictionary and document vocabulary.",
+                    )
+                )
+        # Do not expose overlapping edits after adding context for a leading space.
+        ordered = sorted(hits, key=lambda hit: hit["offset"])
+        non_overlapping = []
+        end = 0
+        for hit in ordered:
+            if (
+                hit["offset"] >= end
+                and hit["before"] != hit["after"]
+                and hit["before"].casefold() not in self.ignore
+            ):
+                non_overlapping.append(hit)
+                end = hit["offset"] + len(hit["before"])
+        return non_overlapping

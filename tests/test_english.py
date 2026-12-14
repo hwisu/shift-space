@@ -1,0 +1,152 @@
+"""Regression and contrast tests for the optional prose checker."""
+
+import unittest
+
+from shift_space.english import EnglishChecker
+
+
+class ProseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.check = EnglishChecker()
+
+    def contrast(self, old, new):
+        hits = self.check.find(old)
+        self.assertTrue(hits, old)
+        limit = len(old)
+        for hit in reversed(hits):
+            start = hit["offset"] - 1
+            end = start + len(hit["before"])
+            self.assertLessEqual(end, limit)
+            self.assertEqual(old[start:end], hit["before"])
+            old = old[:start] + hit["after"] + old[end:]
+            limit = start
+        self.assertEqual(old, new)
+        self.assertEqual(self.check.find(new), [])
+
+    def test_plain_text_code_and_filenames(self):
+        self.contrast("See speling.py for the speling.", "See speling.py for the spelling.")
+        for sample in (
+            "speling.o를",
+            "speling.foo()",
+            "speling == 3",
+            "speling in {x, y}",
+            "speling->next",
+        ):
+            with self.subTest(text=sample):
+                self.assertEqual(self.check.find(sample), [])
+        for sample in ("A speling. Next", "Check speling in prose", "speling.htmlpage", "speling.i.e."):
+            with self.subTest(text=sample):
+                self.assertEqual(self.check.find(sample)[0]["after"], "spelling")
+
+    def test_english(self):
+        for bad, good in [
+            ("Teh systern is fast.", "The system is fast."),
+            ("I could of done it.", "I could have done it."),
+            ("Check the speling and adress.", "Check the spelling and address."),
+            ("The enviroment changed.", "The environment changed."),
+            ("The pertormance improved.", "The performance improved."),
+        ]:
+            with self.subTest(bad=bad):
+                self.contrast(bad, good)
+
+    def test_context_and_word_breaks(self):
+        for old, new in (
+            ("The the apple is a unusual color.", "The apple is an unusual color."),
+            ("A test of of an user.", "A test of a user."),
+            ("Learn- ing about a tunction.", "Learning about a function."),
+            ("Conterence and Jourmal", "Conference and Journal"),
+            ("Please lmport the file.", "Please import the file."),
+        ):
+            with self.subTest(old=old):
+                self.contrast(old, new)
+
+    def test_ambiguity_and_protected_examples(self):
+        for text in (
+            "The example shows that that idea is useful.",
+            "They had had a unique experience.",
+            "An hour is a unit of time.",
+            "Paris in the the springtime.",
+            "This is a block of of text.",
+            "non- linear, well- known",
+            "Use \x60tunction\x60 or https://example.com/Conterence",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+
+    def test_ocr_context_and_document_isolation(self):
+        self.assertEqual(self.check.find("Morgan Kautmann")[0]["after"], "Kaufmann")
+        self.assertEqual(self.check.find("Dr Kautmann"), [])
+        self.assertEqual(self.check.find("a edge against inflation")[0]["after"], "a hedge")
+        self.assertEqual(self.check.find("Teh et al."), [])
+        self.assertEqual(self.check.find("Teh 등은 주장했다."), [])
+
+    def test_context_guards(self):
+        for old, new in [
+            ("Teh group", "The group"),
+        ]:
+            with self.subTest(text=old):
+                self.contrast(old, new)
+        for text in (
+            "in loco parentis",
+            "Teh, J.",
+            "queueing",
+            "pthread",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+
+    def test_context_before_nearest_word(self):
+        for old, new in [
+            ("United itates", "United States"),
+            ("serise of scale", "sense of scale"),
+            ("charige the subject", "change the subject"),
+            ("assump tion", "assumption"),
+            ("equential gradient descen", "sequential gradient descent"),
+        ]:
+            with self.subTest(text=old):
+                self.contrast(old, new)
+        for text in (
+            "in loco parentis",
+            "expec-",
+            "respec-",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+        self.assertEqual(EnglishChecker(ignore=["assump tion"]).find("assump tion"), [])
+
+    def test_no_change(self):
+        for text in [
+            "Global warming and continuous motion.",
+            "The detective detects the error.",
+            "This mature system might have been ready.",
+            "GETFIELD lastld",
+            "https://example.com/teh user@speling.org TehService my_speling",
+            "They said ‘teh’ is a typo.",
+            "tather",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+
+    def test_homonyms_and_corpus_support(self):
+        for text in (
+            "The callee returned the encodings.",
+            "The problem was realised.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check.find(text), [])
+        text = "The enviroment is quiet."
+        hist = self.check.document_vocabulary([text, "environment environment"])
+        self.assertEqual(self.check.find(text, vocabulary=hist)[0]["after"], "environment")
+        self.assertEqual(
+            self.check.find(text, vocabulary=self.check.document_vocabulary([text]))[0]["after"],
+            "environment",
+        )
+        hist = self.check.document_vocabulary([text] * 4 + ["environment environment"])
+        self.assertEqual(self.check.find(text, vocabulary=hist), [])
+
+    def test_hyphenated_line_endings(self):
+        hit = self.check.find_boundary("The learn-", "ing process.")[0]
+        self.assertEqual((hit["before"], hit["after"], hit["offset"]), ("learn-¶ing", "learning", 5))
+        self.assertEqual(self.check.find_boundary("well-", "known"), [])
+        self.assertEqual(self.check.find_boundary("https://example.org/learn-", "ing"), [])

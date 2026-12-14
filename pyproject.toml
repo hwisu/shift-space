@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shift-space"
+version = "0.1.0"
+description = "Offline Korean and English proofreading for mixed-script text"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["matchum==0.2.0", "pyspellchecker==0.9.1"]
+
+[project.scripts]
+shift-space = "shift_space.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 105
