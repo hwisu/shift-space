@@ -64,6 +64,12 @@ class EvidenceTests(unittest.TestCase):
         (hit,) = self.checker.find("부호 들은 다음에 설명한다.", vocabulary=vocab)
         self.assertEqual(hit["after"], "부호들은")
 
+    def test_no_longer_vs_unusual(self):
+        vocab = self.checker.document_vocabulary(["이상하고 이상하다 이상하게"])
+        self.assertFalse(self.checker.find("연습을 더 이상 하지 않는다.", vocabulary=vocab))
+        (hit,) = self.checker.find("결과가 이상 하지 않다.", vocabulary=vocab)
+        self.assertEqual(hit["after"], "이상하지")
+
     def test_matching_derivation(self):
         forms = ["평가하고 평가하는"]
         vocab = self.checker.document_vocabulary(forms)
