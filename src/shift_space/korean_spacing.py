@@ -74,8 +74,42 @@ def compatible(stem, suffix):
     return suffix not in ("를는가와" if final else "을은이과")
 
 
+# A free noun can end in 하 (e.g. 지하). Limit short stems and exclude
+# common nouns before interpreting a detached syllable as an ending.
+HA_ENDING = re.compile(r"게(?:도)?|고|는|기|지|든지|곤|려면|도록|면서|므로|겠습니다|겠다는|겠다")
+SHORT_HA = frozenset(
+    [
+        "못하",
+        "원하",
+        "강하",
+        "약하",
+        "위하",
+        "변하",
+        "야하",
+        "흔하",
+        "편하",
+        "구하",
+        "정하",
+        "잘하",
+        "통하",
+        "피하",
+        "속하",
+    ]
+)
+HA_NOUN = re.compile(r"과부하|반지하|대은하|고부하|무부하|하{2,}")
+
+
 def predicate_gap(x, y):
     """Use complete stems for short texts, without interpreting a freestanding noun as an ending."""
+    if x.endswith("하") and HA_ENDING.fullmatch(y):
+        if x in SHORT_HA or (len(x) >= 3 and not HA_NOUN.fullmatch(x)):
+            return True
+        if x == "하" and y.startswith("겠"):
+            return True
+    if x.endswith("하세") and y == "요":
+        return True
+    if x == "마" and y in {"세요", "십시오"}:
+        return True
     if x.endswith("는") and y == "데":
         return False
     if x == "이" and y.startswith("어"):

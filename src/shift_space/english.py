@@ -16,7 +16,8 @@ IDENTIFIER = re.compile(r"(?:GETFIELD|PUTFIELD|class|def|function|struct|식별�
 CODE_TAIL = re.compile(
     r"\.(?:c|cc|cpp|h|hpp|o|s|java|class|js|ts|py|rs|sh|txt|json|xml|html|md)(?![a-zA-Z0-9_])"
     r"|\.[A-Za-z_]\w*\(|(?:->|::)[a-zA-Z_]"
-    r"|\s*(?:==|!=|:=|=>)|\s+in\s+\{"
+    r"|\s*(?:==|!=|:=|=>)|\s+in\s+\{|\[[a-zA-Z_]\w*\]"
+    r"|\.[A-Za-z_]\w*\]"
 )
 EN_WORD = re.compile(r"(?<![\w'’])([A-Za-z]{3,32})(?![\w'’])")
 MODAL = re.compile(
@@ -58,6 +59,7 @@ DEMO = re.compile(
 )
 TECHNICAL = frozenset(
     {
+        "inode",
         "typedef",
         "umask",
         "vfork",
@@ -89,6 +91,7 @@ TECHNICAL = frozenset(
 )
 # Context takes precedence over the dictionary's most frequent neighbor.
 EN_CONTEXT = (
+    (re.compile(r"\b(?:bultd fa[il]led|build falled)\b"), "build failed"),
     (re.compile(r"(?<=United )itates\b"), "States"),
     (
         re.compile(
@@ -274,7 +277,38 @@ class EnglishChecker:
             return "Kaufmann"
         if word == "leaming" and vocabulary and vocabulary["learning"] >= 3:
             return "Learning" if token.istitle() else "learning"
+        if (
+            word.endswith("in")
+            and self.en[word + "g"]
+            and not re.search(
+                r"\b(?:would|could|might|may|should|does|did|to) $", context, flags=re.IGNORECASE
+            )
+        ):
+            # A missing final g competes with a scan of m as in.
+            return None
         choices = self.ocr_choices(word)
+        # Resolve ambiguous scans using a dominant spelling in this document
+        # (e.g. butfer can come from either buffer or butter).
+        if choices and vocabulary:
+            supported = [candidate for candidate in choices if vocabulary[candidate]]
+            if len(supported) == 1:
+                best = supported[0]
+                # A common name and a real system identifier can each be
+                # one edit away from a more frequent word. Prefer digraphs
+                # or a vertical-stroke confusion over a generic substitution.
+                characteristic = (
+                    len(choices) > 1
+                    and len(word) >= 6
+                    or len(word) > len(best)
+                    and not word.startswith("in")
+                    and (token.islower() or word[0] == best[0])
+                    or "l" in word
+                    and word.replace("l", "i", 1) == best
+                    or word.count("m") > 1
+                    and word.count("m") > best.count("m")
+                )
+                if characteristic and vocabulary[best] >= max(3, 5 * vocabulary[word]):
+                    return best.capitalize() if token.istitle() else best
         if len(choices) != 1:
             return None
         best = choices[0]
@@ -466,6 +500,10 @@ class EnglishChecker:
             if m.start() in covered_starts:
                 continue
             token = m[0]
+            # A truncated line can look one letter away from another word.
+            # Protect it from both OCR and ordinary spelling substitutions.
+            if visible[m.end() : m.end() + 1] == "-" and not visible[m.end() + 1 :].strip():
+                continue
             if token == "Teh" and re.match(
                 r", +[A-Z]\.| +et +al\b| +등(?:[은이도과의]|[ ,(]|$)",
                 visible[m.end() :],
@@ -494,14 +532,6 @@ class EnglishChecker:
             if not token.islower() and not (token.istitle() and token.lower() in COMMON):
                 continue
             replacement = self.suggest(token.lower())
-            # A truncated line can look one letter away from another word.
-            # Only the hyphen join rule has evidence from both halves.
-            if (
-                replacement
-                and visible[m.end() : m.end() + 1] == "-"
-                and not visible[m.end() + 1 :].strip()
-            ):
-                continue
             if replacement and self._supported(token.lower(), replacement, vocabulary):
                 hits.append(
                     _finding(

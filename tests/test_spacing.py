@@ -40,6 +40,41 @@ class SpacingTests(unittest.TestCase):
                 )
                 self.assertFalse(self.checker.find(text.replace(before, after)))
 
+    def test_predicate_endings_and_obligation(self):
+        for text, corrected in (
+            ("API를 정확하 게 기록하세 요.", "API를 정확하게 기록하세요."),
+            ("어 디에서 무 엇을 볼까?", "어디에서 무엇을 볼까?"),
+            ("누 구에게나 필요한 기술", "누구에게나 필요한 기술"),
+            ("실수하지 마 세요.", "실수하지 마세요."),
+            ("새로 고쳐야한다 는 이유", "새로 고쳐야 한다는 이유"),
+            ("모두 저장해야한 다.", "모두 저장해야 한다."),
+            ("먼저 일어나야한다.", "먼저 일어나야 한다."),
+            ("☀️ 살펴봐야만했다.", "☀️ 살펴봐야만 했다."),
+            ("할수있어야할까요?", "할 수 있어야 할까요?"),
+        ):
+            with self.subTest(text=text):
+                actual = text
+                for hit in reversed(self.checker.find(text)):
+                    start = hit["offset"] - 1
+                    self.assertTrue(text.startswith(hit["before"], start))
+                    actual = actual[:start] + hit["after"] + actual[start + len(hit["before"]) :]
+                self.assertEqual(actual, corrected)
+                self.assertFalse(self.checker.find(corrected))
+        (hit,) = self.checker.find_boundary("오늘은 편안하", "게 지냈다.")
+        self.assertEqual(hit["after"], "편안하게")
+
+    def test_standalone_ha_and_ya(self):
+        for text in (
+            "취미 분야 하나를 정한다.",
+            "야한 색이 좋다.",
+            "무릎 이하 길이로 잘랐다.",
+            "저기 보이는 게 반지하 고시원이다.",
+            "기억하던 게 아니다.",
+            "‘공부해야한다’는 잘못된 표기다.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.checker.find(text))
+
     def test_independent_phrases(self):
         for text in (
             "그 대로를 따라 걷는다.",
@@ -60,7 +95,16 @@ class SpacingTests(unittest.TestCase):
                 self.assertFalse(self.checker.find(text))
 
     def test_document_evidence_cannot_override_ambiguous_phrases(self):
-        for phrase in ("오픈 소스", "머신 러닝", "자료 구조", "남아 있는", "전부 다", "하는 데"):
+        for phrase in (
+            "오픈 소스",
+            "머신 러닝",
+            "자료 구조",
+            "객체 지향",
+            "계속 이어서",
+            "남아 있는",
+            "전부 다",
+            "하는 데",
+        ):
             with self.subTest(phrase=phrase):
                 vocab = self.checker.document_vocabulary([phrase] + [phrase.replace(" ", "")] * 20)
                 self.assertFalse(self.checker.find(phrase, vocabulary=vocab))

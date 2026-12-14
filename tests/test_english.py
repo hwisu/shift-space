@@ -115,6 +115,37 @@ class ProseTests(unittest.TestCase):
                 self.assertEqual(self.check.find(text), [])
         self.assertEqual(EnglishChecker(ignore=["assump tion"]).find("assump tion"), [])
 
+    def test_document_disambiguates_similar_ocr_candidates(self):
+        for evidence, expected in (
+            ("buffer " * 5, ["buffer"]),
+            ("butter " * 5, ["butter"]),
+            ("butter buffer " * 5, []),
+            ("buffer " * 4, []),
+        ):
+            with self.subTest(evidence=evidence):
+                vocab = self.check.document_vocabulary([evidence, "butfer"])
+                hits = self.check.find("butfer", vocabulary=vocab)
+                self.assertEqual([h["after"] for h in hits], expected)
+        self.assertFalse(self.check.find("butfer"))
+        vocab = self.check.document_vocabulary(["seem " * 7, "It would seein that"])
+        self.assertEqual(self.check.find("It would seein that", vocabulary=vocab)[0]["after"], "seem")
+        self.contrast("The build falled.", "The build failed.")
+
+    def test_dictionary_evidence_cannot_override_syntax(self):
+        for s, other in (
+            ("inode", "mode"),
+            ("speling[idx]", "spelling"),
+            ("[speling.Field]", "spelling"),
+            ("inutable", "mutable"),
+            ("ofter", "offer"),
+            ("forin-", "form"),
+            ("an interest in seein", "seem"),
+        ):
+            with self.subTest(s=s):
+                vocab = self.check.document_vocabulary([s, (other + " ") * 20])
+                self.assertFalse(self.check.find(s, vocabulary=vocab))
+        self.assertEqual(self.check.find("speling[12]")[0]["after"], "spelling")
+
     def test_no_change(self):
         for text in [
             "Global warming and continuous motion.",
