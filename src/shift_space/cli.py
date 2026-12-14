@@ -51,5 +51,8 @@ def main(argv=None):
         print(json.dumps(output, ensure_ascii=False, indent=2))
     else:
         for item in output:
-            print("{path}:{line}:{offset} [{rule}] {before} → {after}  {message}".format(**item))
+            label = "{path}:{line}:{offset} [{rule}] {before}".format(**item)
+            if not item.get("review_only"):
+                label += " → " + item["after"]
+            print(label + "  " + item["message"])
     return int(args.fail_on_findings and bool(output))

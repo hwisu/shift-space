@@ -59,6 +59,33 @@ class MixedTests(unittest.TestCase):
             with self.subTest(text=sample):
                 self.assertEqual(self.checker.find(sample), [])
 
+    def test_script_switch_is_a_diagnostic_even_without_latin(self):
+        for word in ("파イル을", "안на를", "변경を確認했다", "하드ネス는"):
+            text = f"🙂 {word} 확인."
+            with self.subTest(word=word):
+                (hit,) = self.checker.find(text)
+                self.assertEqual((hit["rule"], hit["offset"]), ("mixed.script", 3))
+                self.assertTrue(hit["review_only"])
+                self.assertEqual(hit["before"], word)
+                self.assertEqual(hit["after"], word)
+                self.assertEqual(hit["prefix"] + word + hit["suffix"], text)
+        hits = self.checker.find("API을 수정하고 안на를 찾았다.")
+        self.assertEqual([h["rule"] for h in hits], ["mixed.particle", "mixed.script"])
+
+    def test_script_switch_keeps_names_examples_and_protected_spans(self):
+        for text in (
+            "東京에서 アンナ를 만나고 Анна와 함께 갔다.",
+            "한글(ハングル) 한글·カナ 한글 カナ 예문을 읽자.",
+            "한글を 예시 АА는 한국어로, カナ는 일본어로 쓴다.",
+            "‘파イル을’은 틀린 예시다.",
+            "\x60안на를\x60 https://example.org/파イル을 안на를@example.org",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.checker.find(text), [])
+        self.assertEqual(Checker(ignore=["안НА를"]).find("안на를"), [])
+        for lang in ("en", "ko"):
+            self.assertEqual(Checker(lang).find("안на를"), [])
+
     def test_personal_reading_is_local(self):
         self.assertEqual(check("ABC를", readings={"ABC": "에이비엠"})[0]["after"], "ABC을")
         self.assertEqual(self.checker.find("ABC를"), [])
@@ -82,6 +109,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             [(r["line"], r["offset"], r["after"]) for r in rows], [(2, 3, "API를"), (3, 1, "learning")]
         )
+
+    def test_diagnostic_does_not_print_a_replacement(self):
+        for args in ([], ["--json"]):
+            out = io.StringIO()
+            with patch("sys.stdin", io.StringIO("파イル을")), redirect_stdout(out):
+                self.assertEqual(main([*args, "--fail-on-findings"]), 1)
+            if args:
+                self.assertTrue(json.loads(out.getvalue())[0]["review_only"])
+            else:
+                self.assertIn("[mixed.script] 파イル을", out.getvalue())
+                self.assertNotIn("→", out.getvalue())
 
     def test_clean(self):
         with patch("sys.stdin", io.StringIO("Python을 배웠다.")), redirect_stdout(io.StringIO()):

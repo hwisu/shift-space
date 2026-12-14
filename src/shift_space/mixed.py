@@ -1,4 +1,4 @@
-"""Bridge Latin tokens and Korean particles using explicit pronunciations."""
+"""Check switches between writing systems within Korean text."""
 
 from __future__ import annotations
 
@@ -60,6 +60,13 @@ WORD = re.compile(
     r"(?P<verb>(?:사용|설치|실행|호출|지원|선택|연결|확인|작성|변환|저장|구현|개발|설정|제공)"
     r"(?:한다|했다|합니다|했습니다|하고|하면|하는|하려면|하세요|하기|합니다만|된다|됩니다|됐다|해요))?(?!\w)"
 )
+# Only flag a run *after* Hangul. A foreign name followed by a Korean particle
+# is common. Require two letters, or a Japanese particle and a Han stem with
+# a Korean ending. Leave isolated symbols, separators and annotated readings alone.
+SCRIPT_SWITCH = re.compile(
+    r"(?<![\w./@#])[가-힣]+(?:[А-Яа-яЁё]{2,}[가-힣]*|[ァ-ヺ][ァ-ヺー]+[가-힣]*"
+    r"|[をにでが][一-鿿]+[가-힣]+)(?!\w)"
+)
 PAIRS = ("을를", "은는", "이가", "과와")
 KNOWN_TYPOS = {
     **COMMON,
@@ -92,12 +99,25 @@ class MixedChecker:
         self.ignore = {value.casefold() for value in ignore}
 
     def find(self, text):
-        if not re.search("[가-힣]", text) or not re.search("[a-zA-Z]", text):
+        if not re.search("[가-힣]", text) or not re.search("[a-zA-ZА-Яа-яЁёァ-ヺをにでが]", text):
             return []
         visible = text
         for pattern in PROTECTED, EXAMPLE:
             visible = pattern.sub(lambda m: "\ufffc" * len(m[0]), visible)
         findings = []
+        for m in SCRIPT_SWITCH.finditer(visible):
+            if m[0].casefold() in self.ignore:
+                continue
+            # There is no safe transliteration without the original text.
+            hit = _finding(
+                text,
+                m.start(),
+                m.end(),
+                m[0],
+                "mixed.script",
+                "한 어절에 여러 문자 체계가 섞였습니다. 원문과 대조하세요.",
+            )
+            findings.append(dict(hit, review_only=True))
         for m in WORD.finditer(visible):
             token, gap, part, modifier, verb = m.groups()
             if token.casefold() in self.ignore or m[0].casefold() in self.ignore:
