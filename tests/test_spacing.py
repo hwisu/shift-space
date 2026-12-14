@@ -44,6 +44,8 @@ class SpacingTests(unittest.TestCase):
         for text in (
             "그 대로를 따라 걷는다.",
             "내가 알 게 뭐야?",
+            "둘 중 하나가 진다.",
+            "비용만 든 작업이다.",
             "더 알 게 없다.",
             "그 대로 옆 건물이다.",
             "그 대로 건너편에 있다.",
@@ -62,6 +64,39 @@ class SpacingTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 vocab = self.checker.document_vocabulary([phrase] + [phrase.replace(" ", "")] * 20)
                 self.assertFalse(self.checker.find(phrase, vocabulary=vocab))
+
+    def test_ambiguous_word_boundaries(self):
+        for text, competing, expected in (
+            ("작성한 다 이어그램을 읽자.", "작성한다", "다이어그램을"),
+            ("생성된 다 이제스트를 확인했다.", "생성된다", "다이제스트를"),
+            ("텍스트 에 디터로 열었다.", "텍스트에", "에디터로"),
+            ("할 일 정 도로 여겼다.", "일정", "정도로"),
+            ("그런 다음 이 값을 사용하자.", "다음이", None),
+            ("복사한 다음 이 파일을 열자.", "다음이", None),
+            ("충전한 다음 이 USB를 빼자.", "다음이", None),
+            ("저장한 다음 이 보조 파일을 쓴다.", "다음이", None),
+            ("파일을 만든 다 음에 저장한다.", "만든다", "다음에"),
+            ("목표에 도 달했을 때", "목표에도", "도달했을"),
+            ("이미 다 만 든 자료다.", "다만", "만든"),
+            ("값을 하나 가 진다.", "하나가", "가진다"),
+            ("서비스 만 료 시각", "서비스만", "만료"),
+            ("데이터 에 이전트를 선택한다.", "데이터에", "에이전트를"),
+            ("조건 의 존적인 규칙", "조건의", "의존적인"),
+            ("동의서에 서 명을 한다.", "동의서에서", "서명을"),
+            ("작업 전에 서 브루틴을 호출한다.", "전에서", "서브루틴을"),
+            ("정상에 서는 일은 쉽지 않다.", "정상에서는", None),
+            ("이동 한 번을 기록했다.", "이동한", None),
+            ("수식 f의 해를 구한다.", "의해", None),
+            ("수식 f의 해", "의해", None),
+            ("바탕이 되는 지 식이 있다.", "되는지", "지식이"),
+            ("셈이 다 끝났다.", "셈이다", None),
+            ("조금 떨어져 서 있는 사람", "떨어져서", None),
+            ("둘이 떨어져 서 기다렸다.", "떨어져서", None),
+        ):
+            with self.subTest(text=text):
+                vocab = self.checker.document_vocabulary([text] + [competing] * 30)
+                hits = self.checker.find(text, vocabulary=vocab)
+                self.assertEqual([h["after"] for h in hits], [expected] if expected else [])
 
     def test_structural_interruption(self):
         for left, right, rule, replacement in (

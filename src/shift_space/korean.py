@@ -8,7 +8,13 @@ from collections import Counter
 import matchum
 
 from .common import EXAMPLE, PROTECTED, _finding
-from .korean_spacing import POSTPOSITION, corroborated, next_word_stronger, predicate_gap
+from .korean_spacing import (
+    POSTPOSITION,
+    corroborated,
+    independent_in_context,
+    next_word_stronger,
+    predicate_gap,
+)
 
 KO_TOKEN = re.compile("[가-힣]+")
 PUNCT_GAP = re.compile(
@@ -17,7 +23,7 @@ PUNCT_GAP = re.compile(
 )
 # Explicit strong forms also work in short texts without frequency evidence.
 BARE_NOUN = re.compile(
-    r"(?:가능성|날짜|에러|의견|의존성|로직|클라이언트|인스트럭션|포인터|디스크|키보드|애플리케이션|앱|라이브러리|프레임워크|브라우저|아키텍처|프로젝트|파일|버그|"
+    r"(?:가능성|날짜|서브루틴|서비스|서명|지식|지경|에러|에디터|에이전트|다이어그램|다이제스트|의견|만료|해제|의존성|로직|클라이언트|인스트럭션|포인터|디스크|키보드|애플리케이션|앱|라이브러리|프레임워크|브라우저|아키텍처|프로젝트|파일|버그|"
     r"컴파일러|디렉터리|패키지|버전|저장소|원소|문서|지하철역|연구자|연구소|"
     r"독자|장점|단점|방향|질문|문장|출판물|선택지|단계|실험|사례|예시|"
     r"프로그래머|함수|방법|방식|소리|변수|명령어|테스트|시스템|인터페이스|경우|문제|부분|알고리즘|컴퓨터|메모리|소프트웨어|하드웨어|데이터|문자열|클래스|객체|코드|"
@@ -174,6 +180,14 @@ def korean_join(x, y, vocab, *, at_break=False):
     """Suggest a single lexical unit. Do not infer arbitrary pairs in short texts."""
     z = x + y
     phrase = x + " " + y
+    if x == "의" and re.fullmatch(r"존적(?:인|이다|으로|이|이라|이고)?", y):
+        return z
+    if x == "도" and re.fullmatch(r"달(?:하[는지고]|했(?:을|다|고)|한|한다|할)", y):
+        return z
+    if x == "서" and re.fullmatch(r"비스하(?:기|는|며|면|고|다)", y):
+        return z
+    if x == "정" and y in {"도로", "도를", "도는", "도가", "도에", "도라면", "도까지"}:
+        return z
     if y == "의" and BARE_NOUN.fullmatch(x):
         return z
     if (
@@ -790,51 +804,23 @@ class KoreanChecker:
             previous = None
             for m in KO_TOKEN.finditer(visible):
                 if previous and visible[previous.end() : m.start()] == " ":
-                    if (
-                        (
-                            previous[0] == "미"
-                            and m[0] == "국도"
-                            and re.match(r" +[0-9]", visible[m.end() :])
-                        )
-                        or (
-                            previous[0] == "다음"
-                            and m[0] == "이"
-                            and visible[max(0, previous.start() - 3) : previous.start()] == "그런 "
-                        )
-                        or (
-                            m[0] == "가"
-                            and previous[0].endswith("는")
-                            and re.match(r" (?:능성|장 |운데)", visible[m.end() :])
-                        )
-                    ):
-                        previous = m
-                        continue
                     after = korean_join(previous[0], m[0], vocabulary)
+                    # An object before the quantity distinguishes '하나 가진다'
+                    # from a statement about which side loses ('하나가 진다').
+                    before_pair = visible[max(0, previous.start() - 16) : previous.start()]
+                    if (
+                        previous[0] == "가"
+                        and m[0] == "진다"
+                        and re.search("[을를] 하나 $", before_pair)
+                    ):
+                        after = "가진다"
+                    right = visible[m.end() : m.end() + 48]
                     if (
                         after
-                        and not (
-                            previous[0] == "알"
-                            and m[0] == "게"
-                            and re.match(
-                                r" +(?:뭐|무엇|없|있|아니|아냐|많|남|별로|하나)", visible[m.end() :]
-                            )
-                        )
-                        and not next_word_stronger(m[0], visible[m.end() : m.end() + 25], vocabulary)
                         and after not in self.ignore
-                        and not (
-                            m[0] == "서"
-                            and previous[0].endswith("에")
-                            and re.match(
-                                r" +(?:있|있었|계|기다|바라|지켜|걸어|말하|서성|서있|그를|손을)",
-                                visible[m.end() :],
-                            )
-                        )
                         and visible[previous.start() : m.end()] not in self.ignore
-                        and not (
-                            m[0] == "다"
-                            and previous[0].endswith(("것이", "않는"))
-                            and visible[m.end() :].startswith(" ")
-                        )
+                        and not independent_in_context(before_pair, previous[0], m[0], right)
+                        and not next_word_stronger(m[0], right, vocabulary)
                     ):
                         hits.append(
                             _finding(

@@ -134,6 +134,12 @@ def next_word_stronger(token, right, vocab):
         "로",
         "에서",
         "날",
+        "서",
+        "지",
+        "만",
+        "해",
+        "다",
+        "정",
         "도",
         "가",
         "이",
@@ -149,8 +155,13 @@ def next_word_stronger(token, right, vocab):
     if not m:
         return False
     word = token + m[1]
+    if re.fullmatch(r"서비스하(?:기|는|며|면|고|다)|지식들(?:[을은이의])?", word):
+        return True
+    if re.fullmatch(r"도달(?:하[는지고]|했(?:을|다|고)|한|한다|할)|의존적(?:이다|인|으로)", word):
+        return True
     if re.fullmatch(
-        "(?:에러|로직|날짜|의존성|의미|의견)(?:이|을|를|가|은|는|과|와|에|도|의|에서)?", word
+        "(?:서브루틴|서비스|서명|지식|지경|에러|에디터|에이전트|로직|날짜|의존성|의존적|의미|의견|다이어그램|다이제스트|다음|정도|만료|해제)(?:이|을|를|가|은|는|과|와|에|도|의|에서|로)?",
+        word,
     ):
         return True
     return bool(
@@ -160,3 +171,53 @@ def next_word_stronger(token, right, vocab):
         and vocab.ko[m[1]] <= 2
         and vocab.ko[word] > 4 * vocab.pairs[token, m[1]]
     )
+
+
+def independent_in_context(before, left, token, right):
+    """Keep demonstratives, adverbs and verb stems separate from a complete word."""
+    if left == "미" and token == "국도":
+        return bool(re.match(r" +[0-9]", right))
+    if left == "의" and token == "해" and re.search(r"[a-zA-Z0-9)]$", before):
+        return True
+    if left == "알" and token == "게":
+        return bool(re.match(r" +(?:뭐|무엇|없|있|아니|아냐|많|남|별로|하나)", right))
+    if token == "한" and re.match(
+        r" +(?:번|개|가지|명|대)(?:[을를은는이가에와과의도만]|으로|까지|마다|씩)?(?![가-힣])", right
+    ):
+        return True
+    if left == "다" and token == "만" and re.match(" 든(?: |$)", right):
+        return True
+    if left == "하나" and token == "가" and re.search("[을를] $", before):
+        return bool(re.match(" 진다(?![가-힣])", right))
+    if token == "가" and left.endswith("는") and re.match(r" (?:능성|장 |운데)", right):
+        return True
+    if token == "서" and left.endswith("에"):
+        return bool(re.match(r" +(?:있|계|기다|바라|지켜|걸어|말하|서성|서있|그를|손을)", right))
+    if token == "서는" and left.endswith("에") and re.match(r" +(?:일|사람|자세|순간|것|모습)", right):
+        return True
+    if token == "다" and left.endswith(("것이", "않는")) and right.startswith(" "):
+        return True
+    if left == "다음" and token == "이":
+        if before.endswith("그런 "):
+            return True
+        # A following demonstrative can introduce a second noun phrase.
+        if re.match(r" +[가-힣]{2,} +[가-힣]+(?:을|를|의|은|는|이|가|에)(?![가-힣])", right):
+            return True
+        return bool(
+            re.match(
+                r" +(?:[A-Za-z0-9]|[가-힣]+(?:을|를|은|는|와|과|의|에|로|들|이|가)(?![가-힣])|단계|값|문제|두 |세 |중에서)",
+                right,
+            )
+        )
+    if token == "다" and left.endswith(("이", "가")):
+        return bool(
+            re.match(
+                r" +(?:끝|되|떨어|모[이였]|팔[리렸]|사라|남|지나|없|마[르른]|깨[졌지]|도착)",
+                right,
+            )
+        )
+    if token == "서" and left.endswith(
+        ("떨어져", "물러나", "나와", "다가가", "올라가", "내려가", "비켜", "나란히")
+    ):
+        return bool(re.match(r" +(?:있|계|기다|바라|지켜|말하|손을)", right))
+    return False
