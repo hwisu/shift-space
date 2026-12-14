@@ -24,6 +24,88 @@ class ProseTests(unittest.TestCase):
         self.assertEqual(old, new)
         self.assertEqual(self.check.find(new), [])
 
+    def test_negative_auxiliary_or_adverb(self):
+        for left, right in (
+            ("응답하지 않", "으면"),
+            ("의도치 않", "았다"),
+            ("늦진 않", "겠지"),
+            ("읽지도 않", "았습니다"),
+            ("연결하지는 않", "아도"),
+        ):
+            with self.subTest(left=left, right=right):
+                self.contrast(left + " " + right + ".", left + right + ".")
+                hits = self.check.find_boundary(left, right + ".")
+                self.assertEqual(
+                    [(h["before"], h["after"]) for h in hits], [("않¶" + right, "않" + right)]
+                )
+        self.contrast("그 사진 않 보여요.", "그 사진 안 보여요.")
+        self.contrast("왜 않 되죠?", "왜 안 되죠?")
+        self.contrast("그렇게 하면 않돼.", "그렇게 하면 안 돼.")
+        for text in ("포기하지 않되 무리하지 마라.", "쉽진 않되 할 수 있다.", "듣지는 않되 기록한다."):
+            self.assertEqual(self.check.find(text), [], text)
+
+    def test_split_plural_precedes_partial_spelling_rule(self):
+        self.contrast("이 조 건들이 필요하다.", "이 조건들이 필요하다.")
+        self.contrast("에이전 시들은 달랐다.", "에이전시들은 달랐다.")
+        self.assertEqual(self.check.find("A조 건들을 검토했다."), [])
+
+    def test_move_gap_before_de_only_for_nominal_use(self):
+        self.contrast("파일을 찾 는데 도움이 된다.", "파일을 찾는 데 도움이 된다.")
+        self.contrast("책을 읽 는데 두 시간 걸렸다.", "책을 읽는 데 두 시간 걸렸다.")
+        self.contrast("파일을 찾 는데 보이지 않았다.", "파일을 찾는데 보이지 않았다.")
+        hits = self.check.find_boundary("문서를 읽", "는데 세 시간 걸린다.")
+        self.assertEqual([h["after"] for h in hits], ["읽는 데"])
+
+    def test_detached_tense_and_connective_endings(self):
+        for left, tail in (
+            ("요청을 받", "았습니다"),
+            ("API가 바뀌", "었다면"),
+            ("일이 많", "으면"),
+            ("코드를 읽", "으려면"),
+            ("파일이 없", "으니까요"),
+            ("시간이 있었", "으며"),
+            ("기록을 찾", "아야만"),
+            ("도움을 주", "셨는데요"),
+            ("먼저 보", "겠다는"),
+            ("값이 같", "으며"),
+            ("기능이 필요하", "다면"),
+            ("모두 들", "었습니다"),
+            ("말을 들", "었으니까요"),
+            ("네트워크의 끝", "으로"),
+            ("시간이 걸리지 않", "았기에"),
+        ):
+            with self.subTest(left=left, tail=tail):
+                self.contrast(left + " " + tail + ".", left + tail + ".")
+        for s in (
+            "한 주 동안",
+            "조금씩 바뀌는 것",
+            "좋 었다면",
+            "읽 았던",
+            "보 으면",
+            "들 으면",
+            "다음 주 의사 일정",
+            "책을 읽 으로",
+            "한 주 어학 연수",
+            "파일이 있 으로",
+            "주 어도비",
+        ):
+            self.assertEqual(self.check.find(s), [], s)
+
+    def test_inflection_and_word_edges(self):
+        for s in (
+            "많이 웃으시대요.",
+            "할머니가 편찮으시대.",
+            "작은 원을 그리고 나서 색칠했다.",
+            "이미지 패밀리가 있다.",
+            "구지면에 도착했다.",
+            "무사이야브가 말했다.",
+        ):
+            self.assertEqual(self.check.find(s), [], s)
+        self.contrast("그는 늘 으시대고 다녔다.", "그는 늘 으스대고 다녔다.")
+        self.contrast("무사이 도착했다.", "무사히 도착했다.")
+        self.contrast("구지 쓸 필요가 없다.", "굳이 쓸 필요가 없다.")
+        self.contrast("그는 쉬었다. 그리고 나서 갔다.", "그는 쉬었다. 그러고 나서 갔다.")
+
     def test_internal_gap_in_short_inflected_nouns(self):
         forms = "풍선을 풍선은 풍선이 풍선의"
         vocab = self.check.document_vocabulary([forms, "풍 선도 날아갔다."])

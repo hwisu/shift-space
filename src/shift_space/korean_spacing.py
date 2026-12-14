@@ -99,8 +99,58 @@ SHORT_HA = frozenset(
 HA_NOUN = re.compile(r"과부하|반지하|대은하|고부하|무부하|하{2,}")
 
 
+# Match complete stems and endings. A detached past marker must agree
+# with its stem, and -으- cannot follow a vowel or final ㄹ.
+VOWEL_CLASS = {
+    **dict.fromkeys("같많맞받않작좋찾보", "아"),
+    **dict.fromkeys(["되", "들", "바뀌", "싶", "얻", "없", "읽", "있", "주"], "어"),
+    **dict.fromkeys(["하", "가능하", "필요하"], "여"),
+}
+TENSE_STEMS = frozenset(["했", "되었", "있었", "없었", "않았", "않겠", "없겠", "있겠"])
+PREDICATE_STEMS = VOWEL_CLASS.keys() | TENSE_STEMS | {"보이", "크", "가"}
+INFLECTED_END = (
+    r"(?:다(?:고(?:들|는)?|는|면|가|니)?|고|기(?:에)?|지만|지(?:요)?|죠|던(?:데요)?|"
+    r"는(?:가|데(?:도|요)?|지(?:도|는|를|에)?)|습니다|습니까|네요|나요|어요|어야|어|을(?:까)?|"
+    r"대요|듯(?:이)?|느냐며|거니|으(?:니(?:까요?)?|나|며|면|므로|리라))"
+)
+TENSE_ENDING = re.compile(r"(?:[았었였셨][었겠]?|겠)" + INFLECTED_END)
+CONNECTIVE = re.compile(
+    r"으(?:면(?:서(?:도)?)?|니(?:까요?)?|므로|나|며|려(?:면|는|고)?|리라(?:는)?|셨(?:나요|다|습니다))"
+)
+FINAL_ENDING = re.compile(r"(?:다고(?:들|는)?|다면|는(?:가|데(?:도|요)?|지(?:도|는|에|를)?)|지만요)")
+REQUIREMENT = re.compile(r"([아어])(?:도|야(?:만|겠(?:다|다고|지|구나))?)")
+
+
+def _inflection_gap(x, y):
+    if x not in PREDICATE_STEMS:
+        return False
+    if CONNECTIVE.fullmatch(y):
+        return jongseong(x[-1]) not in ("", None, "ㄹ")
+    if TENSE_ENDING.fullmatch(y):
+        marker = y[0]
+        if marker == "겠":
+            return not x.endswith("겠")
+        if marker == "셨":
+            return x in {"하", "보", "주", "가"}
+        if x in TENSE_STEMS:
+            return marker == "었" and not x.endswith("겠")
+        # 보 + 였 is the contracted form of 보이 + 었.
+        return (x == "보" and marker == "였") or VOWEL_CLASS.get(x) == {
+            "았": "아",
+            "었": "어",
+            "였": "여",
+        }[marker]
+    if tail := REQUIREMENT.fullmatch(y):
+        return tail[1] == ("어" if x in TENSE_STEMS else VOWEL_CLASS.get(x))
+    if x == "하" and y in {"니까요", "면서요"}:
+        return True
+    return bool(FINAL_ENDING.fullmatch(y))
+
+
 def predicate_gap(x, y):
     """Use complete stems for short texts, without interpreting a freestanding noun as an ending."""
+    if _inflection_gap(x, y):
+        return True
     if x.endswith("하") and HA_ENDING.fullmatch(y):
         if x in SHORT_HA or (len(x) >= 3 and not HA_NOUN.fullmatch(x)):
             return True

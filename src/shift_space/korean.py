@@ -182,10 +182,50 @@ def _split_noun(x, y, vocab):
     return y[-1] not in wrong
 
 
+DURATION_DE = re.compile(
+    r"(?<=[가-힣])는데(?= +(?:(?:약|겨우|무려) +)?"
+    r"(?:\d+(?:\.\d+)?|몇|한|두|세|네|다섯|여섯|열) *(?:초|분|시간|일|주|개월|달|년)"
+    r"(?:이|가|이나|나|씩|도)? +(?:걸[리렸린릴려립]|소요[된되됐됩]))"
+)
+PURPOSE_DE = re.compile(
+    r"(?<=[가-힣])(?<![했됐었았였])는데(?= +(?:필요한|필요하|필요했|필요로 +하|쓰이는|쓰인다|사용되는|사용되었|사용된다|사용될 +수|사용한다|도움을 +[주준줄]|도움이|성공하[면는]|유용하|유용했|성공했|실패했|드는 비용|드는 시간|걸리는 시간|걸린 시간|걸린다|얼마나 걸|소요되는|소요된))"
+)
+
+
+def _restore_de(joined, right):
+    """Resolve a misplaced space in a single edit, using the same cues as intact 는데."""
+    if joined and joined.endswith("는데"):
+        start = len(joined) - 2
+        if any(rule.match(joined + right, start) for rule in (DURATION_DE, PURPOSE_DE)):
+            return joined[:start] + "는 데"
+    return joined
+
+
+# A split negative auxiliary competes with the upstream 않 -> 안 spelling
+# rule. Use the preceding connective and the entire ending as evidence.
+NEGATIVE_LINK = re.compile(r"[가-힣](?:지(?:는|도|만)?|진|치) $")
+
+
+def _context_join(left, x, y):
+    if x == "않" and y in {"아", "아서", "아요"} and NEGATIVE_LINK.search(left):
+        return x + y
+    if x == "에이전" and re.fullmatch("시들(?:이|을|은|의|과|도|에|에게)?", y):
+        return x + y
+    if (
+        x == "조"
+        and re.fullmatch("건들(?:이|을|은|의|과|도|에)", y)
+        and re.search(r"(?:^|\s)(?:이|그|저|모든|여러|다음|어떤|이런|필요한|주어진) $", left)
+    ):
+        return x + y
+    return None
+
+
 def korean_join(x, y, vocab, *, at_break=False):
     """Suggest a single lexical unit. Do not infer arbitrary pairs in short texts."""
     z = x + y
     phrase = x + " " + y
+    if x == "끝" and y in {"으로", "으로의", "으로는", "으로도"}:
+        return z
     if phrase == "계속 이어서":
         return None
     if x in {"무", "어", "누"} and QUESTION_WORD.fullmatch(z):
@@ -470,9 +510,7 @@ def korean_checker(nouns=(), ignore=()):
     checker.add_rule(
         matchum.RegexRule(
             "ko.duration",
-            r"(?<=[가-힣])는데(?= +(?:(?:약|겨우|무려) +)?"
-            r"(?:\d+(?:\.\d+)?|몇|한|두|세|네|다섯|여섯|열) *(?:초|분|시간|일|주|개월|달|년)"
-            r"(?:이|가|이나|나|씩|도)? +(?:걸[리렸린릴려립]|소요[된되됐됩]))",
+            DURATION_DE.pattern,
             lambda _: "는 데",
             "소요 시간의 대상인 일을 나타내는 ‘데’를 띄어 씁니다.",
             category=matchum.Category.SPACING,
@@ -592,7 +630,7 @@ def korean_checker(nouns=(), ignore=()):
         ),
         (
             "purpose",
-            r"(?<=[가-힣])(?<![했됐었았였])는데(?= +(?:필요한|필요하|필요했|필요로 +하|쓰이는|쓰인다|사용되는|사용되었|사용된다|사용될 +수|사용한다|도움을 +[주준줄]|도움이|성공하[면는]|유용하|유용했|성공했|실패했|드는 비용|드는 시간|걸리는 시간|걸린 시간|걸린다|얼마나 걸|소요되는|소요된))",
+            PURPOSE_DE.pattern,
             lambda m: "는 데",
             "용도나 대상인 일을 가리키는 ‘데’를 띄어 씁니다.",
         ),
@@ -648,6 +686,22 @@ def _exception(c, text):
         return not re.match(r" +(?:그랬|그런|그러|한 |했|하[는지]|늦|피했)", right)
     if c.rule_id == "ending.008":
         return bool(re.search(r"지(?:는|도|만)? $", left))
+    if c.rule_id == "doe.012" and c.original == "않되":
+        return bool(NEGATIVE_LINK.search(left) and not re.match("[가-힣]", right))
+    if c.rule_id == "doe.120":
+        # Honorific reported speech after a verb stem, e.g. 웃으시대요.
+        return bool(
+            left
+            and KO_TOKEN.fullmatch(left[-1])
+            and matchum.jongseong(left[-1])
+            and re.match(r"(?:요)?(?![가-힣])", right)
+        )
+    if c.rule_id in {"ctx.004", "adv.064"}:
+        return bool(re.match("[가-힣]", right))
+    if c.rule_id == "adv.115":
+        return bool(re.search("[가-힣][을를] $", left))
+    if c.rule_id == "spacing.015" and c.original == "밀리가" and left.endswith("패"):
+        return True
     if c.rule_id == "ending.001":
         return c.original in {"들께", "님께", "분께", "생께", "모께"}
     if c.rule_id == "spacing.015":
@@ -723,7 +777,10 @@ class KoreanChecker:
                 and len(right) > len(y[0])
                 and not right.startswith(("이 ", "가 ", "와 "))
             )
-            after = korean_join(x[0], y[0], vocabulary, at_break=continuation)
+            after = None if interrupted else _context_join(left[: -len(x[0])][-16:], x[0], y[0])
+            after = after or korean_join(x[0], y[0], vocabulary, at_break=continuation)
+            if y[0] == "는데" and not interrupted:
+                after = _restore_de(after, right[len(y[0]) :])
             if not after and not interrupted:
                 after = prose_boundary(
                     left, right, x[0], y[0], vocabulary, known_noun=bool(BARE_NOUN.fullmatch(x[0]))
@@ -807,10 +864,12 @@ class KoreanChecker:
             previous = None
             for m in KO_TOKEN.finditer(visible):
                 if previous and visible[previous.end() : m.start()] == " ":
-                    after = korean_join(previous[0], m[0], vocabulary)
+                    before_pair = visible[max(0, previous.start() - 16) : previous.start()]
+                    after = _context_join(before_pair, previous[0], m[0]) or korean_join(
+                        previous[0], m[0], vocabulary
+                    )
                     # An object before the quantity distinguishes '하나 가진다'
                     # from a statement about which side loses ('하나가 진다').
-                    before_pair = visible[max(0, previous.start() - 16) : previous.start()]
                     if (
                         previous[0] == "가"
                         and m[0] == "진다"
@@ -818,6 +877,8 @@ class KoreanChecker:
                     ):
                         after = "가진다"
                     right = visible[m.end() : m.end() + 48]
+                    if m[0] == "는데":
+                        after = _restore_de(after, right)
                     if (
                         after
                         and after not in self.ignore
