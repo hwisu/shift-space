@@ -31,6 +31,17 @@ class SpacingTests(unittest.TestCase):
             ("API가 바뀌었다.다시 확인하자.", ".", ". "),
             ("무엇일까요?다음에 만나요.", "?", "? "),
             ("책상,의자와 연필", ",", ", "),
+            ("CPU 레 지스터를 읽었다.", "레 지스터를", "레지스터를"),
+            ("해시테 이블을 확인했다.", "해시테 이블을", "해시테이블을"),
+            ("인덱 스를 지정했다.", "인덱 스를", "인덱스를"),
+            ("파란 고양 이가 보인다.", "고양 이가", "고양이가"),
+            ("그다 지 춥지 않다.", "그다 지", "그다지"),
+            ("나는 오로 지 너만 본다.", "오로 지", "오로지"),
+            ("지나치 게 길다.", "지나치 게", "지나치게"),
+            ("표를 만 들어낸다.", "만 들어낸다", "만들어낸다"),
+            ("가능한지 모르 겠습니다.", "모르 겠습니다", "모르겠습니다"),
+            ("문제가 가 능하다고 본다.", "가 능하다고", "가능하다고"),
+            ("API를 확인 하세요.", "확인 하세요", "확인하세요"),
         ):
             with self.subTest(text=text):
                 hits = self.checker.find(text)
@@ -39,6 +50,24 @@ class SpacingTests(unittest.TestCase):
                     [(text.index(before) + 1, before, after)],
                 )
                 self.assertFalse(self.checker.find(text.replace(before, after)))
+
+    def test_intact_terms_and_ordinary_spaces(self):
+        for text in (
+            "해시 테이블을 확인했다.",
+            "해시 테이블의 인덱스를 읽는다.",
+            "해시 값이 같다.",
+            "결과를 만들어 낸다.",
+            "결과를 만들어낸다.",
+            "이끌어 내는 힘이 강하다.",
+            "모르는 게 많다.",
+            "지나친 게 문제다.",
+            "고양 시내로 간다.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.checker.find(text))
+        hits = self.checker.find_boundary("GPU 레", "지스터를 읽었다.")
+        self.assertEqual([hit["after"] for hit in hits], ["레지스터를"])
+        self.assertFalse(self.checker.find_boundary("이 해시", "테이블을 읽었다."))
 
     def test_predicate_endings_and_obligation(self):
         for text, corrected in (

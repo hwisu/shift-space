@@ -152,9 +152,22 @@ FUSED_PREDICATE = re.compile(
     r"ready|true|false|required|important|necessary|unknown|defined|unique|positive|negative)"
     r"(?=[,;?!]|\.(?!\w)| +(?:but|and|or|with|if|when|for|to|from|in|on|by|because|as)\b|$)"
 )
+# "Lotted" is valid in auctions. A missing initial b is plausible in
+# "blotted out" with an object that can be obscured or erased.
+BLOT_OBJECT = r"\b(?:sun|moon|stars?|sky|light|view|names?|memories|memory|debts?|sins?)\b"
+BLOT_ACTIVE = re.compile(r" +out +(?:the +)?" + BLOT_OBJECT, re.IGNORECASE)
+BLOT_PASSIVE = re.compile(
+    BLOT_OBJECT + r"(?: +(?:from|of|in)(?: +[a-z'’]+){1,8})?"
+    r" +(?:is|are|was|were|been) +(?:[a-z]+ly +)?$",
+    re.IGNORECASE,
+)
 
 
 def context_repair(token, left, right):
+    if token == "lotted" and (
+        BLOT_ACTIVE.match(right) or re.match(r" +out\b", right) and BLOT_PASSIVE.search(left)
+    ):
+        return "blotted"
     if (
         (m := FUSED_PREDICATE.match(token + right))
         and len(m[0]) == len(token)
@@ -603,11 +616,13 @@ class EnglishChecker:
                 visible[max(0, m.start() - 16) : m.start()]
             ):
                 continue
-            if token.startswith(("is", "thereb", "havea")):
+            if token.lower() == "lotted" or token.startswith(("is", "thereb", "havea")):
+                if token in self.ignore:
+                    continue
                 if visible.startswith("(", m.end()):
                     continue
                 repair = context_repair(
-                    token, visible[max(0, m.start() - 48) : m.start()], visible[m.end() : m.end() + 48]
+                    token, visible[max(0, m.start() - 80) : m.start()], visible[m.end() : m.end() + 48]
                 )
                 if repair:
                     if repair not in self.ignore:
@@ -621,6 +636,8 @@ class EnglishChecker:
                                 "Check for a lost space or letter in this phrase.",
                             )
                         )
+                    continue
+                if token.lower() == "lotted":
                     continue
             if token.islower() or token.istitle():
                 fixed = self._ocr(token, visible[max(0, m.start() - 24) : m.start()], vocabulary)

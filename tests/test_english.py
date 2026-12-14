@@ -33,6 +33,25 @@ class ProseTests(unittest.TestCase):
             "We removed a step, thereb saving time.", "We removed a step, thereby saving time."
         )
 
+    def test_missing_initial_in_phrasal_verb(self):
+        self.contrast("Clouds lotted out the sun.", "Clouds blotted out the sun.")
+        self.contrast("The sky was lotted out.", "The sky was blotted out.")
+        self.contrast(
+            "Debts from the previous year were finally lotted out.",
+            "Debts from the previous year were finally blotted out.",
+        )
+        for text in (
+            "The goods were lotted for auction.",
+            "The land was lotted out.",
+            "We saw the sun. The lots were lotted out.",
+            "The light was lotted together with a desk.",
+            "The ball was lofted out of play.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.check.find(text))
+        for word in ("lotted", "blotted"):
+            self.assertFalse(EnglishChecker(ignore=[word]).find("Clouds lotted out the sun."))
+
     def test_context_does_not_split_identifiers_or_negative_adjectives(self):
         for text in (
             "This is inconsistent with the rule.",
